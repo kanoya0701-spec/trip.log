@@ -25,7 +25,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { auth, db, googleProvider, isFirebaseConfigured } from './firebase';
+import { auth, db, googleProvider, isFileProtocol, isFirebaseConfigured } from './firebase';
 import {
   PREFECTURES,
   PREFECTURE_BY_CODE,
@@ -84,7 +84,7 @@ export const App: React.FC = () => {
   const [sidebarOpenMobile, setSidebarOpenMobile] = useState(false);
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
   const [selectedSpotId, setSelectedSpotId] = useState<string | null>(null);
-  const [layerStyle, setLayerStyle] = useState<MapLayerStyle>('voyager');
+  const [layerStyle, setLayerStyle] = useState<MapLayerStyle>('osm');
   const [layerMenuOpen, setLayerMenuOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
 
@@ -680,14 +680,48 @@ export const App: React.FC = () => {
               </div>
             )
           ) : (
-            <button
-              type="button"
-              className="account-pill guest"
-              onClick={() => setAccountMenuOpen((v) => !v)}
-            >
-              <CloudOff size={15} />
-              <span className="hide-sm">ローカル保存</span>
-            </button>
+            <div className="account-dropdown-wrap">
+              <button
+                type="button"
+                className="account-pill guest"
+                onClick={() => setAccountMenuOpen((v) => !v)}
+              >
+                <CloudOff size={15} />
+                <span className="hide-sm">ローカル保存モード</span>
+              </button>
+              {accountMenuOpen && (
+                <div className="dropdown-popover">
+                  <div className="popover-user-info">
+                    <strong>ローカル保存モード</strong>
+                    <small>
+                      {isFileProtocol
+                        ? 'ファイルを直接開いているためローカル保存で動作中です。Google同期を使う場合は Web版 または npm run dev をご利用ください。'
+                        : 'このブラウザに自動保存されています。'}
+                    </small>
+                  </div>
+                  <hr />
+                  <a
+                    href="https://tabilog-shunto-2026.web.app"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="popover-item"
+                    style={{ textDecoration: 'none' }}
+                  >
+                    <Cloud size={15} /> クラウド同期版を開く
+                  </a>
+                  <button type="button" className="popover-item" onClick={handleExportJson}>
+                    <Download size={15} /> JSONバックアップ保存
+                  </button>
+                  <button
+                    type="button"
+                    className="popover-item"
+                    onClick={() => importFileRef.current?.click()}
+                  >
+                    <Upload size={15} /> JSONバックアップ読込
+                  </button>
+                </div>
+              )}
+            </div>
           )}
           <input
             ref={importFileRef}
@@ -1077,8 +1111,8 @@ export const App: React.FC = () => {
                     <div className="layer-popover">
                       {(
                         [
-                          { id: 'voyager', label: '標準トラベル地図' },
-                          { id: 'osm', label: '日本語詳細マップ' },
+                          { id: 'osm', label: '標準ワールド・日本地図' },
+                          { id: 'gsi', label: '国土地理院（日本淡色）' },
                           { id: 'satellite', label: '航空・衛星写真' },
                           { id: 'dark', label: 'ナイト・ダーク地図' },
                         ] as { id: MapLayerStyle; label: string }[]

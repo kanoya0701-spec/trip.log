@@ -16,15 +16,27 @@ interface TravelMapProps {
   onSelectSpot: (spot: Spot) => void;
 }
 
+const IS_FILE_PROTOCOL =
+  typeof window !== 'undefined' && window.location.protocol === 'file:';
+
+const STANDARD_WORLD_TILE = IS_FILE_PROTOCOL
+  ? {
+      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+      attribution: 'Tiles &copy; Esri',
+      maxZoom: 19,
+    }
+  : {
+      url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      attribution:
+        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      maxZoom: 19,
+    };
+
 const TILE_LAYERS: Record<MapLayerStyle, { url: string; attribution: string; maxZoom: number }> = {
-  voyager: {
-    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; CARTO',
-    maxZoom: 20,
-  },
-  osm: {
-    url: 'https://tile.openstreetmap.jp/styles/osm-bright-ja/{z}/{x}/{y}.png',
-    attribution: '&copy; OpenStreetMap contributors,风格: OSM Japan',
+  osm: STANDARD_WORLD_TILE,
+  gsi: {
+    url: 'https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png',
+    attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院（淡色地図）</a>',
     maxZoom: 18,
   },
   satellite: {
@@ -32,11 +44,7 @@ const TILE_LAYERS: Record<MapLayerStyle, { url: string; attribution: string; max
     attribution: 'Tiles &copy; Esri',
     maxZoom: 19,
   },
-  dark: {
-    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-    attribution: '&copy; OpenStreetMap &copy; CARTO',
-    maxZoom: 20,
-  },
+  dark: STANDARD_WORLD_TILE,
 };
 
 export const TravelMap: React.FC<TravelMapProps> = ({
@@ -75,7 +83,7 @@ export const TravelMap: React.FC<TravelMapProps> = ({
 
     L.control.zoom({ position: 'bottomright' }).addTo(map);
 
-    const tileCfg = TILE_LAYERS[layerStyle];
+    const tileCfg = TILE_LAYERS[layerStyle] || TILE_LAYERS.osm;
     const tl = L.tileLayer(tileCfg.url, {
       attribution: tileCfg.attribution,
       maxZoom: tileCfg.maxZoom,
@@ -92,6 +100,11 @@ export const TravelMap: React.FC<TravelMapProps> = ({
     });
 
     mapRef.current = map;
+
+    // Ensure Leaflet recalculates dimensions once mounted
+    setTimeout(() => {
+      map.invalidateSize();
+    }, 100);
 
     return () => {
       map.remove();
@@ -112,7 +125,7 @@ export const TravelMap: React.FC<TravelMapProps> = ({
     if (tileLayerRef.current) {
       map.removeLayer(tileLayerRef.current);
     }
-    const tileCfg = TILE_LAYERS[layerStyle];
+    const tileCfg = TILE_LAYERS[layerStyle] || TILE_LAYERS.osm;
     tileLayerRef.current = L.tileLayer(tileCfg.url, {
       attribution: tileCfg.attribution,
       maxZoom: tileCfg.maxZoom,
@@ -263,7 +276,12 @@ export const TravelMap: React.FC<TravelMapProps> = ({
     }
   }, [spots, trips, selectedTripId, selectedSpotId, onSelectSpot]);
 
-  return <div ref={containerRef} className="leaflet-map-canvas" />;
+  return (
+    <div
+      ref={containerRef}
+      className={`leaflet-map-canvas ${layerStyle === 'dark' ? 'map-layer-dark' : ''}`}
+    />
+  );
 };
 
 function escapeHtml(str: string): string {

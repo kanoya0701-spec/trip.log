@@ -25,12 +25,30 @@ export function generateId(prefix = 'id'): string {
 // Guest (localStorage) Persistence
 // ==========================================
 
+const memoryFallbackStore: Record<string, string> = {};
+
+function safeGetItem(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return memoryFallbackStore[key] ?? null;
+  }
+}
+
+function safeSetItem(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    memoryFallbackStore[key] = value;
+  }
+}
+
 export function isGuestInitialized(): boolean {
-  return localStorage.getItem(LOCAL_INITIALIZED_KEY) === '1';
+  return safeGetItem(LOCAL_INITIALIZED_KEY) === '1';
 }
 
 export function markGuestInitialized(): void {
-  localStorage.setItem(LOCAL_INITIALIZED_KEY, '1');
+  safeSetItem(LOCAL_INITIALIZED_KEY, '1');
 }
 
 export function loadGuestData(): {
@@ -39,9 +57,9 @@ export function loadGuestData(): {
   prefectures: Record<number, PrefectureRecord>;
 } {
   try {
-    const trips = JSON.parse(localStorage.getItem(LOCAL_TRIPS_KEY) || '[]') as Trip[];
-    const spots = JSON.parse(localStorage.getItem(LOCAL_SPOTS_KEY) || '[]') as Spot[];
-    const prefectures = JSON.parse(localStorage.getItem(LOCAL_PREFS_KEY) || '{}') as Record<
+    const trips = JSON.parse(safeGetItem(LOCAL_TRIPS_KEY) || '[]') as Trip[];
+    const spots = JSON.parse(safeGetItem(LOCAL_SPOTS_KEY) || '[]') as Spot[];
+    const prefectures = JSON.parse(safeGetItem(LOCAL_PREFS_KEY) || '{}') as Record<
       number,
       PrefectureRecord
     >;
@@ -52,15 +70,15 @@ export function loadGuestData(): {
 }
 
 export function saveGuestTrips(trips: Trip[]): void {
-  localStorage.setItem(LOCAL_TRIPS_KEY, JSON.stringify(trips));
+  safeSetItem(LOCAL_TRIPS_KEY, JSON.stringify(trips));
 }
 
 export function saveGuestSpots(spots: Spot[]): void {
-  localStorage.setItem(LOCAL_SPOTS_KEY, JSON.stringify(spots));
+  safeSetItem(LOCAL_SPOTS_KEY, JSON.stringify(spots));
 }
 
 export function saveGuestPrefectures(prefs: Record<number, PrefectureRecord>): void {
-  localStorage.setItem(LOCAL_PREFS_KEY, JSON.stringify(prefs));
+  safeSetItem(LOCAL_PREFS_KEY, JSON.stringify(prefs));
 }
 
 // ==========================================

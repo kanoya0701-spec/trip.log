@@ -58,4 +58,4 @@ export interface PrefectureRecord {
   updatedAt: number;
 }
 
-export type MapLayerStyle = 'voyager' | 'osm' | 'satellite' | 'dark';
+export type MapLayerStyle = 'osm' | 'gsi' | 'satellite' | 'dark';
