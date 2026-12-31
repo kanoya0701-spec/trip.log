@@ -1,0 +1,275 @@
+import React, { useEffect, useRef } from 'react';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
+import { MapLayerStyle, Spot, Trip } from '../types';
+import { SPOT_CATEGORIES } from '../data/prefectures';
+
+interface TravelMapProps {
+  spots: Spot[];
+  trips: Trip[];
+  selectedTripId: string | null; // null = all, 'unassigned' = no trip, or trip.id
+  selectedSpotId: string | null;
+  addPinMode: boolean;
+  layerStyle: MapLayerStyle;
+  flyToTarget: { lat: number; lng: number; zoom?: number; ts: number } | null;
+  onMapClickForNewSpot: (lat: number, lng: number) => void;
+  onSelectSpot: (spot: Spot) => void;
+}
+
+const TILE_LAYERS: Record<MapLayerStyle, { url: string; attribution: string; maxZoom: number }> = {
+  voyager: {
+    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; CARTO',
+    maxZoom: 20,
+  },
+  osm: {
+    url: 'https://tile.openstreetmap.jp/styles/osm-bright-ja/{z}/{x}/{y}.png',
+    attribution: '&copy; OpenStreetMap contributors,风格: OSM Japan',
+    maxZoom: 18,
+  },
+  satellite: {
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    attribution: 'Tiles &copy; Esri',
+    maxZoom: 19,
+  },
+  dark: {
+    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+    attribution: '&copy; OpenStreetMap &copy; CARTO',
+    maxZoom: 20,
+  },
+};
+
+export const TravelMap: React.FC<TravelMapProps> = ({
+  spots,
+  trips,
+  selectedTripId,
+  selectedSpotId,
+  addPinMode,
+  layerStyle,
+  flyToTarget,
+  onMapClickForNewSpot,
+  onSelectSpot,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const markersLayerRef = useRef<L.LayerGroup | null>(null);
+  const routesLayerRef = useRef<L.LayerGroup | null>(null);
+  const addPinModeRef = useRef(addPinMode);
+  const onMapClickRef = useRef(onMapClickForNewSpot);
+  const prevTripFitRef = useRef<string | null>(null);
+
+  addPinModeRef.current = addPinMode;
+  onMapClickRef.current = onMapClickForNewSpot;
+
+  // Initialize Leaflet map once
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+
+    const map = L.map(containerRef.current, {
+      center: [36.2048, 138.2529], // Center of Japan
+      zoom: 5,
+      zoomControl: false,
+      worldCopyJump: true,
+    });
+
+    L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+    const tileCfg = TILE_LAYERS[layerStyle];
+    const tl = L.tileLayer(tileCfg.url, {
+      attribution: tileCfg.attribution,
+      maxZoom: tileCfg.maxZoom,
+    }).addTo(map);
+
+    tileLayerRef.current = tl;
+    routesLayerRef.current = L.layerGroup().addTo(map);
+    markersLayerRef.current = L.layerGroup().addTo(map);
+
+    map.on('click', (e: L.LeafletMouseEvent) => {
+      if (addPinModeRef.current) {
+        onMapClickRef.current(e.latlng.lat, e.latlng.lng);
+      }
+    });
+
+    mapRef.current = map;
+
+    return () => {
+      map.remove();
+      mapRef.current = null;
+    };
+  }, []);
+
+  // Update map cursor on addPinMode change
+  useEffect(() => {
+    if (!containerRef.current) return;
+    containerRef.current.style.cursor = addPinMode ? 'crosshair' : '';
+  }, [addPinMode]);
+
+  // Switch tile layer
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (tileLayerRef.current) {
+      map.removeLayer(tileLayerRef.current);
+    }
+    const tileCfg = TILE_LAYERS[layerStyle];
+    tileLayerRef.current = L.tileLayer(tileCfg.url, {
+      attribution: tileCfg.attribution,
+      maxZoom: tileCfg.maxZoom,
+    }).addTo(map);
+  }, [layerStyle]);
+
+  // Fly to external target
+  useEffect(() => {
+    if (!flyToTarget || !mapRef.current) return;
+    mapRef.current.flyTo([flyToTarget.lat, flyToTarget.lng], flyToTarget.zoom ?? 13, {
+      duration: 0.9,
+    });
+  }, [flyToTarget]);
+
+  // Render trip polylines and spot markers
+  useEffect(() => {
+    const map = mapRef.current;
+    const markersGroup = markersLayerRef.current;
+    const routesGroup = routesLayerRef.current;
+    if (!map || !markersGroup || !routesGroup) return;
+
+    markersGroup.clearLayers();
+    routesGroup.clearLayers();
+
+    const tripMap = new Map<string, Trip>(trips.map((t) => [t.id, t]));
+
+    // Filter visible spots
+    const visibleSpots = spots.filter((s) => {
+      if (!selectedTripId) return true;
+      if (selectedTripId === 'unassigned') return !s.tripId;
+      return s.tripId === selectedTripId;
+    });
+
+    // Group spots by tripId for route polyline & numbering
+    const spotsByTrip = new Map<string, Spot[]>();
+    for (const s of visibleSpots) {
+      if (s.tripId && tripMap.has(s.tripId)) {
+        const list = spotsByTrip.get(s.tripId) || [];
+        list.push(s);
+        spotsByTrip.set(s.tripId, list);
+      }
+    }
+
+    // Sort spots inside each trip and draw route polylines
+    const spotSequenceNumber = new Map<string, number>();
+    spotsByTrip.forEach((tripSpots, tId) => {
+      const trip = tripMap.get(tId)!;
+      tripSpots.sort((a, b) => {
+        const oa = a.orderInTrip ?? 999999;
+        const ob = b.orderInTrip ?? 999999;
+        if (oa !== ob) return oa - ob;
+        const da = a.visitedDate || '';
+        const db = b.visitedDate || '';
+        if (da !== db) return da.localeCompare(db);
+        return a.createdAt - b.createdAt;
+      });
+
+      tripSpots.forEach((sp, idx) => {
+        spotSequenceNumber.set(sp.id, idx + 1);
+      });
+
+      if (tripSpots.length >= 2) {
+        const latlngs: [number, number][] = tripSpots.map((sp) => [sp.lat, sp.lng]);
+        // Outer white halo line for readability over satellite/dark maps
+        L.polyline(latlngs, {
+          color: '#ffffff',
+          weight: 6,
+          opacity: 0.75,
+          lineCap: 'round',
+          lineJoin: 'round',
+        }).addTo(routesGroup);
+
+        // Main colored dashed route line
+        L.polyline(latlngs, {
+          color: trip.color || '#2563eb',
+          weight: 3.5,
+          opacity: 0.95,
+          dashArray: '8, 7',
+          lineCap: 'round',
+          lineJoin: 'round',
+        }).addTo(routesGroup);
+      }
+    });
+
+    // Draw markers
+    for (const spot of visibleSpots) {
+      const trip = spot.tripId ? tripMap.get(spot.tripId) : undefined;
+      const cat = SPOT_CATEGORIES.find((c) => c.id === spot.category) || SPOT_CATEGORIES[0];
+      const seq = spotSequenceNumber.get(spot.id);
+      const pinColor = trip?.color || cat.color || '#2563eb';
+      const isSelected = spot.id === selectedSpotId;
+
+      const innerContent = seq
+        ? `<span class="pin-seq">${seq}</span>`
+        : `<span class="pin-emoji">${cat.emoji}</span>`;
+
+      const html = `
+        <div class="custom-map-pin ${isSelected ? 'is-selected' : ''}" style="--pin-color: ${pinColor}">
+          <div class="pin-bubble">${innerContent}</div>
+          <div class="pin-tip"></div>
+        </div>
+      `;
+
+      const icon = L.divIcon({
+        className: 'custom-div-icon',
+        html,
+        iconSize: [36, 44],
+        iconAnchor: [18, 42],
+        popupAnchor: [0, -40],
+      });
+
+      const marker = L.marker([spot.lat, spot.lng], {
+        icon,
+        zIndexOffset: isSelected ? 1000 : seq ? 200 + seq : 0,
+      });
+
+      marker.bindTooltip(
+        `<div class="map-tooltip-inner">
+          ${seq ? `<span class="tooltip-badge" style="background:${pinColor}">${seq}</span>` : ''}
+          <strong>${escapeHtml(spot.name)}</strong>
+          ${spot.visitedDate ? `<span class="tooltip-date">${escapeHtml(spot.visitedDate)}</span>` : ''}
+        </div>`,
+        {
+          direction: 'top',
+          offset: [0, -38],
+          className: 'tabilog-tooltip',
+        }
+      );
+
+      marker.on('click', () => {
+        onSelectSpot(spot);
+      });
+
+      marker.addTo(markersGroup);
+    }
+
+    // Auto-fit bounds when user switches selectedTripId
+    if (selectedTripId !== prevTripFitRef.current) {
+      prevTripFitRef.current = selectedTripId;
+      if (selectedTripId && visibleSpots.length > 0) {
+        if (visibleSpots.length === 1) {
+          map.flyTo([visibleSpots[0].lat, visibleSpots[0].lng], 12, { duration: 0.8 });
+        } else {
+          const bounds = L.latLngBounds(visibleSpots.map((s) => [s.lat, s.lng] as [number, number]));
+          map.flyToBounds(bounds.pad(0.22), { duration: 0.9, maxZoom: 14 });
+        }
+      }
+    }
+  }, [spots, trips, selectedTripId, selectedSpotId, onSelectSpot]);
+
+  return <div ref={containerRef} className="leaflet-map-canvas" />;
+};
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
