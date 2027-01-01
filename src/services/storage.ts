@@ -7,23 +7,14 @@ import {
   setDoc,
   writeBatch,
 } from 'firebase/firestore';
-import { PrefectureRecord, Spot, Trip } from '../types';
+import { MunicipalityRecord, PrefectureRecord, Spot, Trip } from '../types';
+import { makeMunicipalityId, normalizeMunicipalityName } from '../data/prefectures';
 
 const LOCAL_TRIPS_KEY = 'tabilog_guest_trips_v1';
 const LOCAL_SPOTS_KEY = 'tabilog_guest_spots_v1';
 const LOCAL_PREFS_KEY = 'tabilog_guest_prefs_v1';
+const LOCAL_MUNIS_KEY = 'tabilog_guest_munis_v1';
 const LOCAL_INITIALIZED_KEY = 'tabilog_guest_initialized_v1';
-
-export function generateId(prefix = 'id'): string {
-  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
-    return `${prefix}_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
-  }
-  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 9)}`;
-}
-
-// ==========================================
-// Guest (localStorage) Persistence
-// ==========================================
 
 const memoryFallbackStore: Record<string, string> = {};
 
@@ -43,6 +34,17 @@ function safeSetItem(key: string, value: string): void {
   }
 }
 
+export function generateId(prefix = 'id'): string {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+    return `${prefix}_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+  }
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+// ==========================================
+// Guest (localStorage) Persistence
+// ==========================================
+
 export function isGuestInitialized(): boolean {
   return safeGetItem(LOCAL_INITIALIZED_KEY) === '1';
 }
@@ -55,6 +57,7 @@ export function loadGuestData(): {
   trips: Trip[];
   spots: Spot[];
   prefectures: Record<number, PrefectureRecord>;
+  municipalities: Record<string, MunicipalityRecord>;
 } {
   try {
     const trips = JSON.parse(safeGetItem(LOCAL_TRIPS_KEY) || '[]') as Trip[];
@@ -63,9 +66,13 @@ export function loadGuestData(): {
       number,
       PrefectureRecord
     >;
-    return { trips, spots, prefectures };
+    const municipalities = JSON.parse(safeGetItem(LOCAL_MUNIS_KEY) || '{}') as Record<
+      string,
+      MunicipalityRecord
+    >;
+    return { trips, spots, prefectures, municipalities };
   } catch {
-    return { trips: [], spots: [], prefectures: {} };
+    return { trips: [], spots: [], prefectures: {}, municipalities: {} };
   }
 }
 
@@ -79,6 +86,10 @@ export function saveGuestSpots(spots: Spot[]): void {
 
 export function saveGuestPrefectures(prefs: Record<number, PrefectureRecord>): void {
   safeSetItem(LOCAL_PREFS_KEY, JSON.stringify(prefs));
+}
+
+export function saveGuestMunicipalities(munis: Record<string, MunicipalityRecord>): void {
+  safeSetItem(LOCAL_MUNIS_KEY, JSON.stringify(munis));
 }
 
 // ==========================================
@@ -101,6 +112,13 @@ export function sanitizeTripForFirestore(trip: Trip): Record<string, unknown> {
 
 export function sanitizeSpotForFirestore(spot: Spot): Record<string, unknown> {
   const prefCode = Math.max(0, Math.min(47, Math.round(Number(spot.prefectureCode) || 0)));
+  const normalizedMuni =
+    prefCode >= 1
+      ? normalizeMunicipalityName(spot.municipality, prefCode) ||
+        (spot.municipality ? String(spot.municipality).trim() : '') ||
+        normalizeMunicipalityName(spot.address, prefCode)
+      : '';
+
   return {
     name: String(spot.name || 'スポット').slice(0, 150),
     lat: Math.max(-90, Math.min(90, Number(spot.lat) || 0)),
@@ -109,6 +127,7 @@ export function sanitizeSpotForFirestore(spot: Spot): Record<string, unknown> {
     countryCode: spot.countryCode ? String(spot.countryCode).slice(0, 10) : '',
     prefectureCode: prefCode,
     prefectureName: spot.prefectureName ? String(spot.prefectureName).slice(0, 30) : '',
+    municipality: normalizedMuni.slice(0, 80),
     address: spot.address ? String(spot.address).slice(0, 300) : '',
     visitedDate: spot.visitedDate ? String(spot.visitedDate).slice(0, 20) : '',
     tripId: spot.tripId ? String(spot.tripId).slice(0, 100) : '',
@@ -131,6 +150,18 @@ export function sanitizePrefectureForFirestore(rec: PrefectureRecord): Record<st
   };
 }
 
+export function sanitizeMunicipalityForFirestore(rec: MunicipalityRecord): Record<string, unknown> {
+  const prefCode = Math.max(1, Math.min(47, Math.round(Number(rec.prefectureCode))));
+  const cleanName = (normalizeMunicipalityName(rec.name, prefCode) || rec.name.trim()).slice(0, 60);
+  return {
+    prefectureCode: prefCode,
+    name: cleanName,
+    status: ['none', 'passed', 'visited', 'stayed'].includes(rec.status) ? rec.status : 'none',
+    memo: rec.memo ? String(rec.memo).slice(0, 1000) : '',
+    updatedAt: Math.floor(Number(rec.updatedAt) || Date.now()),
+  };
+}
+
 // ==========================================
 // Cloud Firestore Realtime Operations
 // ==========================================
@@ -142,12 +173,14 @@ export function subscribeUserTravelData(
     onTrips: (trips: Trip[]) => void;
     onSpots: (spots: Spot[]) => void;
     onPrefectures: (prefs: Record<number, PrefectureRecord>) => void;
+    onMunicipalities: (munis: Record<string, MunicipalityRecord>) => void;
     onError?: (err: Error) => void;
   }
 ): () => void {
   const tripsRef = collection(db, 'users', uid, 'trips');
   const spotsRef = collection(db, 'users', uid, 'spots');
   const prefsRef = collection(db, 'users', uid, 'prefectures');
+  const munisRef = collection(db, 'users', uid, 'municipalities');
 
   const unsubTrips = onSnapshot(
     tripsRef,
@@ -156,7 +189,9 @@ export function subscribeUserTravelData(
       snap.forEach((d) => {
         list.push({ ...(d.data() as Omit<Trip, 'id'>), id: d.id });
       });
-      list.sort((a, b) => (b.startDate || '').localeCompare(a.startDate || '') || b.createdAt - a.createdAt);
+      list.sort(
+        (a, b) => (b.startDate || '').localeCompare(a.startDate || '') || b.createdAt - a.createdAt
+      );
       callbacks.onTrips(list);
     },
     (err) => callbacks.onError?.(err)
@@ -190,10 +225,27 @@ export function subscribeUserTravelData(
     (err) => callbacks.onError?.(err)
   );
 
+  const unsubMunis = onSnapshot(
+    munisRef,
+    (snap) => {
+      const map: Record<string, MunicipalityRecord> = {};
+      snap.forEach((d) => {
+        const data = d.data() as Omit<MunicipalityRecord, 'id'>;
+        if (data.prefectureCode >= 1 && data.prefectureCode <= 47 && data.name) {
+          const id = makeMunicipalityId(data.prefectureCode, data.name);
+          map[id] = { ...data, id: d.id };
+        }
+      });
+      callbacks.onMunicipalities(map);
+    },
+    (err) => callbacks.onError?.(err)
+  );
+
   return () => {
     unsubTrips();
     unsubSpots();
     unsubPrefs();
+    unsubMunis();
   };
 }
 
@@ -201,7 +253,12 @@ export async function upsertCloudTrip(db: Firestore, uid: string, trip: Trip): P
   await setDoc(doc(db, 'users', uid, 'trips', trip.id), sanitizeTripForFirestore(trip));
 }
 
-export async function removeCloudTrip(db: Firestore, uid: string, tripId: string, relatedSpots: Spot[]): Promise<void> {
+export async function removeCloudTrip(
+  db: Firestore,
+  uid: string,
+  tripId: string,
+  relatedSpots: Spot[]
+): Promise<void> {
   const batch = writeBatch(db);
   batch.delete(doc(db, 'users', uid, 'trips', tripId));
   for (const sp of relatedSpots) {
@@ -234,6 +291,23 @@ export async function upsertCloudPrefecture(
   );
 }
 
+export async function upsertCloudMunicipality(
+  db: Firestore,
+  uid: string,
+  rec: MunicipalityRecord
+): Promise<void> {
+  const sanitized = sanitizeMunicipalityForFirestore(rec);
+  const docId = makeMunicipalityId(
+    sanitized.prefectureCode as number,
+    sanitized.name as string
+  );
+  if (rec.status === 'none' && !rec.memo) {
+    await deleteDoc(doc(db, 'users', uid, 'municipalities', docId));
+    return;
+  }
+  await setDoc(doc(db, 'users', uid, 'municipalities', docId), sanitized);
+}
+
 export async function batchImportToCloud(
   db: Firestore,
   uid: string,
@@ -241,9 +315,9 @@ export async function batchImportToCloud(
     trips: Trip[];
     spots: Spot[];
     prefectures: Record<number, PrefectureRecord>;
+    municipalities?: Record<string, MunicipalityRecord>;
   }
 ): Promise<void> {
-  // Firestore batches support up to 500 ops; chunk cleanly
   const ops: { ref: ReturnType<typeof doc>; data: Record<string, unknown> }[] = [];
   for (const t of payload.trips) {
     ops.push({
@@ -262,6 +336,19 @@ export async function batchImportToCloud(
       ref: doc(db, 'users', uid, 'prefectures', String(rec.code)),
       data: sanitizePrefectureForFirestore(rec),
     });
+  }
+  for (const mRec of Object.values(payload.municipalities || {})) {
+    const sanitized = sanitizeMunicipalityForFirestore(mRec);
+    if ((sanitized.name as string).length > 0) {
+      const docId = makeMunicipalityId(
+        sanitized.prefectureCode as number,
+        sanitized.name as string
+      );
+      ops.push({
+        ref: doc(db, 'users', uid, 'municipalities', docId),
+        data: sanitized,
+      });
+    }
   }
 
   for (let i = 0; i < ops.length; i += 400) {

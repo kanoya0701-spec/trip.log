@@ -28,6 +28,8 @@ import {
 import { auth, db, googleProvider, isFileProtocol, isFirebaseConfigured } from './firebase';
 import {
   calculateTravelScore,
+  makeMunicipalityId,
+  normalizeMunicipalityName,
   PREFECTURES,
   PREFECTURE_BY_CODE,
   PrefectureMeta,
@@ -35,7 +37,14 @@ import {
   TRANSPORT_OPTIONS,
 } from './data/prefectures';
 import { createSampleTravelData } from './data/sampleData';
-import { MapLayerStyle, PrefectureRecord, PrefectureStatus, Spot, Trip } from './types';
+import {
+  MapLayerStyle,
+  MunicipalityRecord,
+  PrefectureRecord,
+  PrefectureStatus,
+  Spot,
+  Trip,
+} from './types';
 import {
   calculateRouteDistanceKm,
   GeocodingResult,
@@ -50,10 +59,12 @@ import {
   markGuestInitialized,
   removeCloudSpot,
   removeCloudTrip,
+  saveGuestMunicipalities,
   saveGuestPrefectures,
   saveGuestSpots,
   saveGuestTrips,
   subscribeUserTravelData,
+  upsertCloudMunicipality,
   upsertCloudPrefecture,
   upsertCloudSpot,
   upsertCloudTrip,
@@ -78,6 +89,9 @@ export const App: React.FC = () => {
   const [trips, setTrips] = useState<Trip[]>([]);
   const [spots, setSpots] = useState<Spot[]>([]);
   const [prefectureRecords, setPrefectureRecords] = useState<Record<number, PrefectureRecord>>({});
+  const [municipalityRecords, setMunicipalityRecords] = useState<
+    Record<string, MunicipalityRecord>
+  >({});
 
   // UI navigation state
   const [activeView, setActiveView] = useState<MainViewTab>('map');
@@ -153,6 +167,7 @@ export const App: React.FC = () => {
         onTrips: setTrips,
         onSpots: setSpots,
         onPrefectures: setPrefectureRecords,
+        onMunicipalities: setMunicipalityRecords,
         onError: (err) => setSyncError(err.message),
       });
       return () => unsub();
@@ -166,11 +181,13 @@ export const App: React.FC = () => {
         setTrips(sample.trips);
         setSpots(sample.spots);
         setPrefectureRecords({});
+        setMunicipalityRecords({});
       } else {
         const guest = loadGuestData();
         setTrips(guest.trips);
         setSpots(guest.spots);
         setPrefectureRecords(guest.prefectures);
+        setMunicipalityRecords(guest.municipalities);
       }
     }
   }, [authReady, user]);
@@ -181,13 +198,18 @@ export const App: React.FC = () => {
     const g = loadGuestData();
     const nonSampleSpots = g.spots.filter((s) => !s.id.startsWith('sample-'));
     const nonSampleTrips = g.trips.filter((t) => !t.id.startsWith('sample-'));
-    return nonSampleSpots.length > 0 || nonSampleTrips.length > 0 || Object.keys(g.prefectures).length > 0;
+    return (
+      nonSampleSpots.length > 0 ||
+      nonSampleTrips.length > 0 ||
+      Object.keys(g.prefectures).length > 0 ||
+      Object.keys(g.municipalities).length > 0
+    );
   }, [user, spots.length, trips.length]);
 
-  // Quick summary metrics (conquered prefectures & total travel points including +1pt per spot)
+  // Quick summary metrics (conquered prefectures & municipality rollup travel points)
   const travelScore = useMemo(
-    () => calculateTravelScore(spots, prefectureRecords),
-    [spots, prefectureRecords]
+    () => calculateTravelScore(spots, prefectureRecords, municipalityRecords),
+    [spots, prefectureRecords, municipalityRecords]
   );
   const conqueredPrefCount = travelScore.conqueredCount;
 
@@ -259,11 +281,13 @@ export const App: React.FC = () => {
         trips: tripsToCopy,
         spots: spotsToCopy,
         prefectures: g.prefectures,
+        municipalities: g.municipalities,
       });
       // Clear guest user records once migrated so prompt disappears
       saveGuestTrips([]);
       saveGuestSpots([]);
       saveGuestPrefectures({});
+      saveGuestMunicipalities({});
     } catch (err: any) {
       setSyncError(err?.message || 'クラウドへのデータ移行に失敗しました');
     } finally {
@@ -405,6 +429,39 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleUpdateMunicipality = async (
+    prefectureCode: number,
+    municipalityName: string,
+    status: PrefectureStatus,
+    memo?: string
+  ) => {
+    const cleanName =
+      normalizeMunicipalityName(municipalityName, prefectureCode) || municipalityName.trim();
+    if (!cleanName) return;
+    const id = makeMunicipalityId(prefectureCode, cleanName);
+    const rec: MunicipalityRecord = {
+      id,
+      prefectureCode,
+      name: cleanName,
+      status,
+      memo: memo ?? municipalityRecords[id]?.memo ?? '',
+      updatedAt: Date.now(),
+    };
+
+    if (user && db) {
+      await upsertCloudMunicipality(db, user.uid, rec);
+    } else {
+      const next = { ...municipalityRecords };
+      if (status === 'none' && !rec.memo) {
+        delete next[id];
+      } else {
+        next[id] = rec;
+      }
+      setMunicipalityRecords(next);
+      saveGuestMunicipalities(next);
+    }
+  };
+
   // ==========================================
   // Map Click / Search / GPS Handlers
   // ==========================================
@@ -422,6 +479,7 @@ export const App: React.FC = () => {
           country: geo.country,
           countryCode: geo.countryCode,
           prefectureCode: geo.prefecture?.code || 0,
+          municipality: geo.municipality || '',
           address: geo.address,
           tripId: selectedTripId && selectedTripId !== 'unassigned' ? selectedTripId : '',
         });
@@ -460,6 +518,7 @@ export const App: React.FC = () => {
         country: r.country,
         countryCode: r.countryCode,
         prefectureCode: r.prefecture?.code || 0,
+        municipality: r.municipality || '',
         address: r.address || r.displayName,
         tripId: selectedTripId && selectedTripId !== 'unassigned' ? selectedTripId : '',
       });
@@ -493,11 +552,12 @@ export const App: React.FC = () => {
   // ==========================================
   const handleExportJson = () => {
     const payload = {
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       trips,
       spots,
       prefectures: prefectureRecords,
+      municipalities: municipalityRecords,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -518,20 +578,24 @@ export const App: React.FC = () => {
       const importedTrips: Trip[] = Array.isArray(parsed.trips) ? parsed.trips : [];
       const importedSpots: Spot[] = Array.isArray(parsed.spots) ? parsed.spots : [];
       const importedPrefs: Record<number, PrefectureRecord> = parsed.prefectures || {};
+      const importedMunis: Record<string, MunicipalityRecord> = parsed.municipalities || {};
 
       if (user && db) {
         await batchImportToCloud(db, user.uid, {
           trips: importedTrips,
           spots: importedSpots,
           prefectures: importedPrefs,
+          municipalities: importedMunis,
         });
       } else {
         setTrips(importedTrips);
         setSpots(importedSpots);
         setPrefectureRecords(importedPrefs);
+        setMunicipalityRecords(importedMunis);
         saveGuestTrips(importedTrips);
         saveGuestSpots(importedSpots);
         saveGuestPrefectures(importedPrefs);
+        saveGuestMunicipalities(importedMunis);
       }
       alert(`インポート完了: トリップ ${importedTrips.length}件 / スポット ${importedSpots.length}件`);
     } catch {
@@ -764,7 +828,9 @@ export const App: React.FC = () => {
           <PrefectureDashboard
             spots={spots}
             prefectureRecords={prefectureRecords}
+            municipalityRecords={municipalityRecords}
             onUpdatePrefecture={handleUpdatePrefecture}
+            onUpdateMunicipality={handleUpdateMunicipality}
             onJumpToPrefectureOnMap={(pref: PrefectureMeta) => {
               setActiveView('map');
               setFlyToTarget({ lat: pref.lat, lng: pref.lng, zoom: 9, ts: Date.now() });
@@ -931,7 +997,14 @@ export const App: React.FC = () => {
                                   >
                                     <strong>{sp.name}</strong>
                                     <small>
-                                      {[sp.prefectureName || sp.country, sp.visitedDate]
+                                      {[
+                                        sp.prefectureName
+                                          ? `${sp.prefectureName}${
+                                              sp.municipality ? ` ${sp.municipality}` : ''
+                                            }`
+                                          : sp.country,
+                                        sp.visitedDate,
+                                      ]
                                         .filter(Boolean)
                                         .join(' ・ ')}
                                     </small>

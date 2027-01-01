@@ -1,6 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Camera, Loader2, MapPin, Search, Star, Trash2, X } from 'lucide-react';
-import { PREFECTURES, PREFECTURE_BY_CODE, SPOT_CATEGORIES } from '../data/prefectures';
+import {
+  normalizeMunicipalityName,
+  PREFECTURES,
+  PREFECTURE_BY_CODE,
+  SPOT_CATEGORIES,
+} from '../data/prefectures';
 import { Spot, SpotCategory, Trip } from '../types';
 import { GeocodingResult, searchPlaces } from '../utils/geo';
 import { compressImageToDataUrl } from '../utils/image';
@@ -12,6 +17,7 @@ export interface SpotDraftSeed {
   country?: string;
   countryCode?: string;
   prefectureCode?: number;
+  municipality?: string;
   address?: string;
   tripId?: string;
 }
@@ -43,6 +49,7 @@ export const SpotModal: React.FC<SpotModalProps> = ({
   const [country, setCountry] = useState('日本');
   const [countryCode, setCountryCode] = useState('JP');
   const [prefectureCode, setPrefectureCode] = useState<number>(0);
+  const [municipality, setMunicipality] = useState<string>('');
   const [address, setAddress] = useState('');
   const [visitedDate, setVisitedDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [tripId, setTripId] = useState<string>('');
@@ -66,7 +73,12 @@ export const SpotModal: React.FC<SpotModalProps> = ({
       setLng(String(initialSpot.lng));
       setCountry(initialSpot.country || '');
       setCountryCode(initialSpot.countryCode || '');
-      setPrefectureCode(initialSpot.prefectureCode || 0);
+      const pCode = initialSpot.prefectureCode || 0;
+      setPrefectureCode(pCode);
+      setMunicipality(
+        initialSpot.municipality ||
+          (pCode >= 1 ? normalizeMunicipalityName(initialSpot.address, pCode) : '')
+      );
       setAddress(initialSpot.address || '');
       setVisitedDate(initialSpot.visitedDate || '');
       setTripId(initialSpot.tripId || '');
@@ -80,7 +92,12 @@ export const SpotModal: React.FC<SpotModalProps> = ({
       setLng(String(Number(draftSeed.lng.toFixed(6))));
       setCountry(draftSeed.country ?? (draftSeed.prefectureCode ? '日本' : ''));
       setCountryCode(draftSeed.countryCode ?? (draftSeed.prefectureCode ? 'JP' : ''));
-      setPrefectureCode(draftSeed.prefectureCode || 0);
+      const pCode = draftSeed.prefectureCode || 0;
+      setPrefectureCode(pCode);
+      setMunicipality(
+        draftSeed.municipality ||
+          (pCode >= 1 ? normalizeMunicipalityName(draftSeed.address, pCode) : '')
+      );
       setAddress(draftSeed.address || '');
       const targetTripId =
         draftSeed.tripId ||
@@ -117,16 +134,16 @@ export const SpotModal: React.FC<SpotModalProps> = ({
   };
 
   const applySearchResult = (r: GeocodingResult) => {
-    if (!name.trim() || name.startsWith('スポット (')) {
-      setName(r.shortName);
-    } else {
-      setName(r.shortName);
-    }
+    setName(r.shortName);
     setLat(String(Number(r.lat.toFixed(6))));
     setLng(String(Number(r.lng.toFixed(6))));
     setCountry(r.country || '');
     setCountryCode(r.countryCode || '');
-    setPrefectureCode(r.prefecture?.code || 0);
+    const pCode = r.prefecture?.code || 0;
+    setPrefectureCode(pCode);
+    setMunicipality(
+      r.municipality || (pCode >= 1 ? normalizeMunicipalityName(r.address, pCode) : '')
+    );
     setAddress(r.address || r.displayName);
     setSearchResults([]);
   };
@@ -163,7 +180,6 @@ export const SpotModal: React.FC<SpotModalProps> = ({
       return;
     }
 
-    // Compute orderInTrip when adding to a trip or switching trips
     let orderInTrip = initialSpot?.orderInTrip ?? 0;
     if (tripId) {
       if (!initialSpot || initialSpot.tripId !== tripId) {
@@ -176,6 +192,11 @@ export const SpotModal: React.FC<SpotModalProps> = ({
     }
 
     const prefObj = prefectureCode >= 1 ? PREFECTURE_BY_CODE[prefectureCode] : undefined;
+    const cleanMuni = prefObj
+      ? normalizeMunicipalityName(municipality, prefObj.code) ||
+        municipality.trim() ||
+        normalizeMunicipalityName(address, prefObj.code)
+      : '';
 
     setSaving(true);
     setError('');
@@ -189,6 +210,7 @@ export const SpotModal: React.FC<SpotModalProps> = ({
           countryCode: prefObj ? 'JP' : countryCode.trim().toUpperCase(),
           prefectureCode: prefObj ? prefObj.code : 0,
           prefectureName: prefObj ? prefObj.name : '',
+          municipality: cleanMuni.slice(0, 80),
           address: address.trim().slice(0, 300),
           visitedDate,
           tripId,
@@ -233,10 +255,11 @@ export const SpotModal: React.FC<SpotModalProps> = ({
         <form onSubmit={handleSubmit} className="modal-body">
           {error && <div className="error-banner">{error}</div>}
 
-          {/* Quick Place Search inside Modal */}
           {!initialSpot && (
             <div className="place-lookup-box">
-              <label className="field-label">場所を検索して座標・都道府県を自動入力（日本・海外対応）</label>
+              <label className="field-label">
+                場所を検索して座標・都道府県・市区町村を自動入力（日本・海外対応）
+              </label>
               <div className="search-inline-row">
                 <input
                   type="text"
@@ -267,7 +290,15 @@ export const SpotModal: React.FC<SpotModalProps> = ({
                       <button type="button" onClick={() => applySearchResult(r)}>
                         <MapPin size={14} />
                         <div>
-                          <strong>{r.shortName}</strong>
+                          <strong>
+                            {r.shortName}
+                            {r.prefecture && (
+                              <span style={{ fontWeight: 500, color: '#2563eb', marginLeft: 6 }}>
+                                [{r.prefecture.name}
+                                {r.municipality ? ` ${r.municipality}` : ''}]
+                              </span>
+                            )}
+                          </strong>
                           <small>{r.displayName}</small>
                         </div>
                       </button>
@@ -303,19 +334,7 @@ export const SpotModal: React.FC<SpotModalProps> = ({
 
           <div className="form-row-2">
             <div className="form-group">
-              <label className="field-label">所属する旅行ルート（トリップ）</label>
-              <select value={tripId} onChange={(e) => setTripId(e.target.value)}>
-                <option value="">単独スポット（トリップなし）</option>
-                {trips.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.coverEmoji || '✈️'} {t.title}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="form-group">
-              <label className="field-label">都道府県（日本国内の場合・制覇マップ連動）</label>
+              <label className="field-label">都道府県（日本国内の場合）</label>
               <select
                 value={prefectureCode}
                 onChange={(e) => {
@@ -324,6 +343,8 @@ export const SpotModal: React.FC<SpotModalProps> = ({
                   if (code >= 1) {
                     setCountry('日本');
                     setCountryCode('JP');
+                  } else {
+                    setMunicipality('');
                   }
                 }}
               >
@@ -335,6 +356,42 @@ export const SpotModal: React.FC<SpotModalProps> = ({
                 ))}
               </select>
             </div>
+
+            <div className="form-group">
+              <label className="field-label">
+                市区町村（全国1,741市区町村・政令市は市単位）
+              </label>
+              <input
+                type="text"
+                maxLength={60}
+                disabled={prefectureCode === 0}
+                value={municipality}
+                onChange={(e) => setMunicipality(e.target.value)}
+                onBlur={() => {
+                  if (prefectureCode >= 1 && municipality.trim()) {
+                    const norm = normalizeMunicipalityName(municipality, prefectureCode);
+                    if (norm) setMunicipality(norm);
+                  }
+                }}
+                placeholder={
+                  prefectureCode >= 1
+                    ? '例: 京都市 / 渋谷区 / 中富良野町'
+                    : '都道府県を選択すると入力できます'
+                }
+              />
+            </div>
+          </div>
+
+          <div className="form-group">
+            <label className="field-label">所属する旅行ルート（トリップ）</label>
+            <select value={tripId} onChange={(e) => setTripId(e.target.value)}>
+              <option value="">単独スポット（トリップなし）</option>
+              {trips.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.coverEmoji || '✈️'} {t.title}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="form-group">

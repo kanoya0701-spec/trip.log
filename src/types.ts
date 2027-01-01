@@ -39,6 +39,7 @@ export interface Spot {
   countryCode?: string;
   prefectureCode?: number; // 1..47 for Japan, 0 for overseas
   prefectureName?: string;
+  municipality?: string; // 全国1,741市区町村名（例: 京都市, 渋谷区, 中富良野町）
   address?: string;
   visitedDate?: string;
   tripId?: string;
@@ -53,6 +54,15 @@ export interface Spot {
 
 export interface PrefectureRecord {
   code: number; // 1..47
+  status: PrefectureStatus;
+  memo?: string;
+  updatedAt: number;
+}
+
+export interface MunicipalityRecord {
+  id: string; // `${prefectureCode}_${name}`
+  prefectureCode: number; // 1..47
+  name: string; // Normalized municipality name (全国1,741市区町村基準)
   status: PrefectureStatus;
   memo?: string;
   updatedAt: number;

@@ -1,4 +1,9 @@
-import { matchPrefectureFromText, PREFECTURES, PrefectureMeta } from '../data/prefectures';
+import {
+  matchPrefectureFromText,
+  normalizeMunicipalityName,
+  PREFECTURES,
+  PrefectureMeta,
+} from '../data/prefectures';
 
 export interface GeocodingResult {
   displayName: string;
@@ -8,6 +13,7 @@ export interface GeocodingResult {
   country?: string;
   countryCode?: string;
   prefecture?: PrefectureMeta | null;
+  municipality?: string;
   address?: string;
 }
 
@@ -15,7 +21,6 @@ export interface GeocodingResult {
  * Fallback coordinate-based Japan prefecture estimation when offline or API rate-limited.
  */
 export function estimateJapanPrefectureByCoords(lat: number, lng: number): PrefectureMeta | null {
-  // Rough Japan bounding box (Okinawa to Hokkaido)
   if (lat < 24.0 || lat > 45.7 || lng < 122.9 || lng > 146.0) {
     return null;
   }
@@ -30,9 +35,36 @@ export function estimateJapanPrefectureByCoords(lat: number, lng: number): Prefe
       best = p;
     }
   }
-  // If too far out in the ocean (> ~3.5 degrees away from any capital, except Hokkaido/Okinawa islands)
   if (minDist > 4.2) return null;
   return best;
+}
+
+/**
+ * Extracts a normalized 1,741-standard Japanese municipality name from Nominatim address object.
+ */
+function extractJapanMunicipality(
+  addr: Record<string, string>,
+  prefCode?: number,
+  displayName?: string
+): string {
+  const candidates = [
+    addr.city,
+    addr.town,
+    addr.village,
+    addr.municipality,
+    addr.city_district,
+    addr.suburb,
+    addr.borough,
+    addr.county && (addr.town || addr.village) ? `${addr.county}${addr.town || addr.village}` : '',
+    formatCleanAddress(addr),
+    displayName,
+  ].filter(Boolean) as string[];
+
+  for (const c of candidates) {
+    const norm = normalizeMunicipalityName(c, prefCode);
+    if (norm) return norm;
+  }
+  return '';
 }
 
 /**
@@ -57,10 +89,13 @@ export async function searchPlaces(query: string): Promise<GeocodingResult[]> {
     const countryCode = (addr.country_code || '').toUpperCase();
     const country = addr.country || (countryCode === 'JP' ? '日本' : '');
     let prefecture: PrefectureMeta | null = null;
+    let municipality = '';
     if (countryCode === 'JP' || country === '日本') {
       prefecture =
-        matchPrefectureFromText(addr.province || addr.state || addr.region || addr.county || item.display_name) ||
-        estimateJapanPrefectureByCoords(lat, lng);
+        matchPrefectureFromText(
+          addr.province || addr.state || addr.region || addr.county || item.display_name
+        ) || estimateJapanPrefectureByCoords(lat, lng);
+      municipality = extractJapanMunicipality(addr, prefecture?.code, item.display_name);
     }
     const shortName =
       item.name ||
@@ -81,9 +116,41 @@ export async function searchPlaces(query: string): Promise<GeocodingResult[]> {
       country,
       countryCode,
       prefecture,
+      municipality,
       address: formatCleanAddress(addr, item.display_name),
     };
   });
+}
+
+/**
+ * Searches municipalities within a specific Japanese prefecture via Nominatim.
+ */
+export async function searchMunicipalitiesInPrefecture(
+  prefectureName: string,
+  prefectureCode: number,
+  keyword: string
+): Promise<string[]> {
+  const q = keyword.trim();
+  if (!q) return [];
+  const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&countrycodes=jp&limit=8&accept-language=ja&q=${encodeURIComponent(
+    `${prefectureName} ${q}`
+  )}`;
+  const res = await fetch(url, { headers: { Accept: 'application/json' } });
+  if (!res.ok) return [];
+  const data = await res.json();
+  const seen = new Set<string>();
+  for (const item of data || []) {
+    const addr = item.address || {};
+    const matchedPref = matchPrefectureFromText(
+      addr.province || addr.state || item.display_name
+    );
+    if (matchedPref && matchedPref.code !== prefectureCode) continue;
+    const muni =
+      extractJapanMunicipality(addr, prefectureCode, item.display_name) ||
+      normalizeMunicipalityName(item.name, prefectureCode);
+    if (muni) seen.add(muni);
+  }
+  return Array.from(seen);
 }
 
 /**
@@ -103,10 +170,13 @@ export async function reverseGeocode(lat: number, lng: number): Promise<Geocodin
     const countryCode = (addr.country_code || '').toUpperCase();
     const country = addr.country || (countryCode === 'JP' ? '日本' : '');
     let prefecture: PrefectureMeta | null = null;
+    let municipality = '';
     if (countryCode === 'JP' || country === '日本') {
       prefecture =
-        matchPrefectureFromText(addr.province || addr.state || addr.region || addr.county || item.display_name) ||
-        estimateJapanPrefectureByCoords(lat, lng);
+        matchPrefectureFromText(
+          addr.province || addr.state || addr.region || addr.county || item.display_name
+        ) || estimateJapanPrefectureByCoords(lat, lng);
+      municipality = extractJapanMunicipality(addr, prefecture?.code, item.display_name);
     }
     const shortName =
       item.name ||
@@ -131,6 +201,7 @@ export async function reverseGeocode(lat: number, lng: number): Promise<Geocodin
       country,
       countryCode,
       prefecture,
+      municipality,
       address: formatCleanAddress(addr, item.display_name),
     };
   } catch {
@@ -143,6 +214,7 @@ export async function reverseGeocode(lat: number, lng: number): Promise<Geocodin
       country: pref ? '日本' : '',
       countryCode: pref ? 'JP' : '',
       prefecture: pref,
+      municipality: '',
       address: pref ? pref.name : '',
     };
   }
@@ -155,7 +227,6 @@ function formatCleanAddress(addr: Record<string, string>, fallback?: string): st
     addr.city || addr.county || addr.town || addr.village,
     addr.suburb || addr.quarter || addr.neighbourhood,
   ].filter(Boolean);
-  // Deduplicate adjacent identical strings
   const deduped = parts.filter((p, idx) => idx === 0 || p !== parts[idx - 1]);
   if (deduped.length > 0) return deduped.join(' ');
   return fallback || '';

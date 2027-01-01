@@ -39,6 +39,7 @@ rules_version = '2';
 //      - countryCode: string | null (optional, <= 10 chars) - ISO country code
 //      - prefectureCode: int | null (optional, 0..47) - Japan prefecture code (0 if N/A)
 //      - prefectureName: string | null (optional, <= 30 chars) - Prefecture name
+//      - municipality: string | null (optional, <= 80 chars) - Municipality name (city/ward/town/village)
 //      - address: string | null (optional, <= 300 chars) - Formatted address
 //      - visitedDate: string | null (optional, <= 20 chars) - Visited date string
 //      - tripId: string | null (optional, <= 100 chars) - Associated trip ID
@@ -56,6 +57,15 @@ rules_version = '2';
 //      - code: int (required, 1..47, immutable on update) - Japan JIS prefecture code
 //      - status: string (required, one of ['none', 'passed', 'visited', 'stayed']) - Visit level
 //      - memo: string | null (optional, <= 1000 chars) - Prefecture memo
+//      - updatedAt: number (required) - Last update epoch ms
+//
+// 5. Collection: /users/{userId}/municipalities/{muniId}
+//    Document ID: Municipality identifier ({muniId})
+//    Fields:
+//      - prefectureCode: int (required, 1..47, immutable on update) - Japan JIS prefecture code
+//      - name: string (required, 1..60 chars, immutable on update) - Municipality name
+//      - status: string (required, one of ['none', 'passed', 'visited', 'stayed']) - Visit level
+//      - memo: string | null (optional, <= 1000 chars) - Municipality memo
 //      - updatedAt: number (required) - Last update epoch ms
 //
 // ===============================================================
@@ -91,7 +101,7 @@ service cloud.firestore {
          (!('uid' in resource.data) || request.resource.data.uid == resource.data.uid));
     }
 
-    // Validate that all required fields exist and are non-null on the incoming document
+    // Validate that all required fields exist on the incoming document
     function hasRequiredFields(data, fields) {
       return data.keys().hasAll(fields);
     }
@@ -174,7 +184,7 @@ service cloud.firestore {
     function isValidSpot(data) {
       return hasOnlyAllowedFields(data, [
           'name', 'lat', 'lng', 'country', 'countryCode',
-          'prefectureCode', 'prefectureName', 'address', 'visitedDate',
+          'prefectureCode', 'prefectureName', 'municipality', 'address', 'visitedDate',
           'tripId', 'orderInTrip', 'category', 'rating', 'memo',
           'photoDataUrl', 'createdAt', 'updatedAt'
         ]) &&
@@ -186,6 +196,7 @@ service cloud.firestore {
         isValidOptionalNullableString(data, 'countryCode', 0, 10) &&
         isValidOptionalNullableInt(data, 'prefectureCode', 0, 47) &&
         isValidOptionalNullableString(data, 'prefectureName', 0, 30) &&
+        isValidOptionalNullableString(data, 'municipality', 0, 80) &&
         isValidOptionalNullableString(data, 'address', 0, 300) &&
         isValidOptionalNullableString(data, 'visitedDate', 0, 20) &&
         isValidOptionalNullableString(data, 'tripId', 0, 100) &&
@@ -204,6 +215,18 @@ service cloud.firestore {
         ]) &&
         hasRequiredFields(data, ['code', 'status', 'updatedAt']) &&
         (data.code is int && data.code >= 1 && data.code <= 47) &&
+        (data.status is string && data.status in ['none', 'passed', 'visited', 'stayed']) &&
+        isValidOptionalNullableString(data, 'memo', 0, 1000) &&
+        isValidTimestampNumber(data.updatedAt);
+    }
+
+    function isValidMunicipality(data) {
+      return hasOnlyAllowedFields(data, [
+          'prefectureCode', 'name', 'status', 'memo', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, ['prefectureCode', 'name', 'status', 'updatedAt']) &&
+        (data.prefectureCode is int && data.prefectureCode >= 1 && data.prefectureCode <= 47) &&
+        isValidRequiredString(data.name, 1, 60) &&
         (data.status is string && data.status in ['none', 'passed', 'visited', 'stayed']) &&
         isValidOptionalNullableString(data, 'memo', 0, 1000) &&
         isValidTimestampNumber(data.updatedAt);
@@ -252,9 +275,20 @@ service cloud.firestore {
           isValidPrefecture(request.resource.data) &&
           request.resource.data.code == resource.data.code;
       }
+
+      // 5. Japan municipality-level visit status override
+      match /municipalities/{muniId} {
+        allow read, delete: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidMunicipality(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidMunicipality(request.resource.data) &&
+          request.resource.data.prefectureCode == resource.data.prefectureCode &&
+          request.resource.data.name == resource.data.name;
+      }
     }
 
-    // 5. Explicit default deny for all unmatched paths
+    // 6. Explicit default deny for all unmatched paths
     match /{document=**} {
       allow read, write: if false;
     }

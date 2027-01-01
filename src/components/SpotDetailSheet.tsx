@@ -1,6 +1,6 @@
 import React from 'react';
 import { Calendar, Edit3, MapPin, Navigation, Route, Star, X } from 'lucide-react';
-import { SPOT_CATEGORIES } from '../data/prefectures';
+import { normalizeMunicipalityName, SPOT_CATEGORIES } from '../data/prefectures';
 import { Spot, Trip } from '../types';
 
 interface SpotDetailSheetProps {
@@ -19,6 +19,11 @@ export const SpotDetailSheet: React.FC<SpotDetailSheetProps> = ({
   onClose,
 }) => {
   const cat = SPOT_CATEGORIES.find((c) => c.id === spot.category) || SPOT_CATEGORIES[0];
+  const displayMuni =
+    spot.municipality ||
+    (spot.prefectureCode && spot.prefectureCode >= 1
+      ? normalizeMunicipalityName(spot.address, spot.prefectureCode)
+      : '');
 
   return (
     <div className="spot-detail-card">
@@ -35,7 +40,10 @@ export const SpotDetailSheet: React.FC<SpotDetailSheetProps> = ({
               {cat.emoji} {cat.label}
             </span>
             {spot.prefectureName && (
-              <span className="loc-pill">{spot.prefectureName}</span>
+              <span className="loc-pill">
+                {spot.prefectureName}
+                {displayMuni ? ` ${displayMuni}` : ''}
+              </span>
             )}
             {!spot.prefectureName && spot.country && (
               <span className="loc-pill">{spot.country}</span>

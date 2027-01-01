@@ -1,18 +1,28 @@
 import React, { useMemo, useState } from 'react';
-import { Award, CheckCircle2, MapPin, Sparkles, X } from 'lucide-react';
+import { Award, Building2, Loader2, MapPin, Plus, Search, Sparkles, X } from 'lucide-react';
 import {
   calculateTravelScore,
+  normalizeMunicipalityName,
   PREFECTURES,
   PREFECTURE_STATUS_META,
   PrefectureMeta,
   REGIONS,
+  TOTAL_JAPAN_MUNICIPALITIES,
 } from '../data/prefectures';
-import { PrefectureRecord, PrefectureStatus, Spot } from '../types';
+import { MunicipalityRecord, PrefectureRecord, PrefectureStatus, Spot } from '../types';
+import { searchMunicipalitiesInPrefecture } from '../utils/geo';
 
 interface PrefectureDashboardProps {
   spots: Spot[];
   prefectureRecords: Record<number, PrefectureRecord>;
+  municipalityRecords: Record<string, MunicipalityRecord>;
   onUpdatePrefecture: (code: number, status: PrefectureStatus, memo?: string) => Promise<void>;
+  onUpdateMunicipality: (
+    prefectureCode: number,
+    municipalityName: string,
+    status: PrefectureStatus,
+    memo?: string
+  ) => Promise<void>;
   onJumpToPrefectureOnMap: (pref: PrefectureMeta) => void;
   onSelectSpotFromDashboard: (spot: Spot) => void;
   onClose?: () => void;
@@ -21,7 +31,9 @@ interface PrefectureDashboardProps {
 export const PrefectureDashboard: React.FC<PrefectureDashboardProps> = ({
   spots,
   prefectureRecords,
+  municipalityRecords,
   onUpdatePrefecture,
+  onUpdateMunicipality,
   onJumpToPrefectureOnMap,
   onSelectSpotFromDashboard,
   onClose,
@@ -30,46 +42,74 @@ export const PrefectureDashboard: React.FC<PrefectureDashboardProps> = ({
   const [memoDraft, setMemoDraft] = useState('');
   const [saving, setSaving] = useState(false);
 
+  // Add municipality form state inside selected prefecture
+  const [newMuniInput, setNewMuniInput] = useState('');
+  const [newMuniStatus, setNewMuniStatus] = useState<PrefectureStatus>('visited');
+  const [muniSuggestions, setMuniSuggestions] = useState<string[]>([]);
+  const [searchingMuni, setSearchingMuni] = useState(false);
+
   const scoreData = useMemo(
-    () => calculateTravelScore(spots, prefectureRecords),
-    [spots, prefectureRecords]
+    () => calculateTravelScore(spots, prefectureRecords, municipalityRecords),
+    [spots, prefectureRecords, municipalityRecords]
   );
 
-  const { spotsByPref, effectiveStatuses } = scoreData;
-
-  const countriesCount = useMemo(() => {
-    const countries = new Set<string>();
-    for (const s of spots) {
-      if (s.countryCode) countries.add(s.countryCode.toUpperCase());
-      else if (s.prefectureCode && s.prefectureCode >= 1) countries.add('JP');
-      else if (s.country) countries.add(s.country);
-    }
-    return countries.size;
-  }, [spots]);
+  const { prefectureSummaries, effectiveStatuses } = scoreData;
 
   const activePref = activePrefCode
     ? PREFECTURES.find((p) => p.code === activePrefCode) || null
     : null;
+  const activeSummary = activePref ? prefectureSummaries[activePref.code] : null;
 
   const handleOpenPref = (p: PrefectureMeta) => {
     setActivePrefCode(p.code);
     setMemoDraft(prefectureRecords[p.code]?.memo || '');
+    setNewMuniInput('');
+    setMuniSuggestions([]);
   };
 
-  const handleStatusChange = async (status: PrefectureStatus) => {
+  const handleSearchMuniSuggestions = async () => {
+    if (!activePref || !newMuniInput.trim()) return;
+    setSearchingMuni(true);
+    try {
+      const list = await searchMunicipalitiesInPrefecture(
+        activePref.name,
+        activePref.code,
+        newMuniInput
+      );
+      setMuniSuggestions(list);
+    } finally {
+      setSearchingMuni(false);
+    }
+  };
+
+  const handleAddMunicipality = async (rawName?: string) => {
     if (!activePref) return;
+    const target = (rawName ?? newMuniInput).trim();
+    if (!target) return;
+    const normalized = normalizeMunicipalityName(target, activePref.code) || target;
     setSaving(true);
     try {
-      await onUpdatePrefecture(activePref.code, status, memoDraft);
+      await onUpdateMunicipality(activePref.code, normalized, newMuniStatus);
+      setNewMuniInput('');
+      setMuniSuggestions([]);
     } finally {
       setSaving(false);
     }
   };
 
-  const handleSaveMemo = async () => {
+  const handleChangeMuniStatus = async (muniName: string, status: PrefectureStatus) => {
     if (!activePref) return;
-    const currentManual =
-      prefectureRecords[activePref.code]?.status || effectiveStatuses[activePref.code];
+    setSaving(true);
+    try {
+      await onUpdateMunicipality(activePref.code, muniName, status);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSavePrefMemo = async () => {
+    if (!activePref) return;
+    const currentManual = prefectureRecords[activePref.code]?.status || 'none';
     setSaving(true);
     try {
       await onUpdatePrefecture(activePref.code, currentManual, memoDraft);
@@ -78,21 +118,15 @@ export const PrefectureDashboard: React.FC<PrefectureDashboardProps> = ({
     }
   };
 
-  const activePrefSpots = activePref ? spotsByPref[activePref.code] || [] : [];
-  const activePrefStatusPoints = activePref
-    ? PREFECTURE_STATUS_META[effectiveStatuses[activePref.code]].points
-    : 0;
-  const activePrefTotalPoints = activePrefStatusPoints + activePrefSpots.length;
-
   return (
     <div className="pref-dashboard">
       <div className="pref-dashboard-header">
         <div>
           <div className="pref-badge-row">
             <Award size={18} className="text-amber" />
-            <span>47都道府県 制覇マップ＆トラベルスコア</span>
+            <span>都道府県 × 全国1,741市区町村 制覇＆積み上げスコア</span>
           </div>
-          <h2>日本全国 旅の制覇状況</h2>
+          <h2>県＋市区町村別 旅のスコアボード</h2>
         </div>
         {onClose && (
           <button className="icon-btn" onClick={onClose} aria-label="閉じる">
@@ -109,51 +143,65 @@ export const PrefectureDashboard: React.FC<PrefectureDashboardProps> = ({
             <span className="kpi-big">{scoreData.conqueredCount}</span>
             <span className="kpi-sub">
               {' '}
-              / 47 ({scoreData.percent}%)
+              / 47 県 ({scoreData.percent}%)
             </span>
           </div>
           <div className="progress-track">
             <div className="progress-fill" style={{ width: `${scoreData.percent}%` }} />
           </div>
+          <div className="kpi-breakdown" style={{ marginTop: 8 }}>
+            <span className="dot stayed" /> 宿泊 {scoreData.stayed}県
+            <span className="dot visited" /> 訪問 {scoreData.visited}県
+            <span className="dot passed" /> 通過 {scoreData.passed}県
+          </div>
         </div>
 
         <div className="pref-kpi-card">
-          <div className="kpi-label">総合スコア（経県値 ＋ 各観光地 +1pt）</div>
+          <div className="kpi-label">全国1,741市区町村 制覇数（政令市は市単位・東京23区は区単位）</div>
+          <div className="kpi-value">
+            <span className="kpi-big">{scoreData.conqueredMuniCount}</span>
+            <span className="kpi-sub">
+              {' '}
+              / {TOTAL_JAPAN_MUNICIPALITIES.toLocaleString()} ({scoreData.muniPercent}%)
+            </span>
+          </div>
+          <div className="progress-track">
+            <div
+              className="progress-fill"
+              style={{ width: `${Math.min(100, Math.max(scoreData.conqueredMuniCount > 0 ? 1.5 : 0, scoreData.muniPercent))}%` }}
+            />
+          </div>
+          <div className="kpi-breakdown" style={{ marginTop: 8 }}>
+            <span className="dot stayed" /> 宿泊 {scoreData.stayedMuniCount}
+            <span className="dot visited" /> 訪問 {scoreData.visitedMuniCount}
+            <span className="dot passed" /> 通過 {scoreData.passedMuniCount}
+          </div>
+        </div>
+
+        <div className="pref-kpi-card">
+          <div className="kpi-label">総合スコア（各県の市区町村ステータス ＋ 観光地 +1pt 合計）</div>
           <div className="kpi-value">
             <span className="kpi-big">{scoreData.totalScore}</span>
             <span className="kpi-sub"> pt</span>
           </div>
-          <div className="kpi-breakdown">
-            <span>都道府県 {scoreData.prefBaseScore}pt</span>
+          <div className="kpi-breakdown" style={{ marginBottom: 4 }}>
+            <span>市区町村 {scoreData.prefBaseScore}pt</span>
             <span>＋</span>
             <span className="spot-bonus-highlight">
               観光地 +{scoreData.spotBonusScore}pt（{spots.length}件）
             </span>
           </div>
-        </div>
-
-        <div className="pref-kpi-card">
-          <div className="kpi-label">記録した観光地 / 訪問国・地域</div>
-          <div className="kpi-value">
-            <span className="kpi-big">{spots.length}</span>
-            <span className="kpi-sub"> スポット（{countriesCount} ヶ国）</span>
-          </div>
-          <div className="kpi-breakdown" style={{ marginBottom: 4 }}>
-            <span className="dot stayed" /> 宿泊 {scoreData.stayed}
-            <span className="dot visited" /> 訪問 {scoreData.visited}
-            <span className="dot passed" /> 通過 {scoreData.passed}
-          </div>
           <div className="kpi-hint">
-            <Sparkles size={13} /> 観光地を1件入力するごとに +1pt 加算されます
+            <Sparkles size={13} /> 市区町村ごとのポイント合計が各都道府県のスコアになります
           </div>
         </div>
       </div>
 
       <div className="pref-main-layout">
-        {/* Visual Japan Tile Map */}
+        {/* Visual Japan Tile Map showing per-prefecture accumulated score */}
         <div className="japan-tile-map-panel">
           <div className="tile-map-header">
-            <h3>日本列島タイルマップ（タップで記録・詳細）</h3>
+            <h3>都道府県別スコアマップ（タイルをタップして市区町村内訳を表示）</h3>
             <div className="tile-legend">
               {(['stayed', 'visited', 'passed', 'none'] as PrefectureStatus[]).map((st) => (
                 <span key={st} className="legend-item">
@@ -169,8 +217,8 @@ export const PrefectureDashboard: React.FC<PrefectureDashboardProps> = ({
               {PREFECTURES.map((p) => {
                 const st = effectiveStatuses[p.code];
                 const meta = PREFECTURE_STATUS_META[st];
-                const spotCount = (spotsByPref[p.code] || []).length;
-                const tileTotalPt = meta.points + spotCount;
+                const summary = prefectureSummaries[p.code];
+                const prefPts = summary.totalPoints;
                 const isSelected = activePrefCode === p.code;
                 return (
                   <button
@@ -186,10 +234,10 @@ export const PrefectureDashboard: React.FC<PrefectureDashboardProps> = ({
                       backgroundColor: meta.mapFill,
                       color: st === 'none' || st === 'passed' ? '#1e293b' : '#ffffff',
                     }}
-                    title={`${p.name}: ${meta.label} (${meta.points}pt) + 観光地${spotCount}件 (+${spotCount}pt) = 計${tileTotalPt}pt`}
+                    title={`${p.name}: スコア ${prefPts}pt（制覇市区町村 ${summary.conqueredMuniCount}/${p.totalMunicipalities}・観光地 ${summary.spotsCount}件）`}
                   >
                     <span className="tile-name">{p.shortName}</span>
-                    {spotCount > 0 && <span className="tile-count">+{spotCount}pt</span>}
+                    {prefPts > 0 && <span className="tile-count">{prefPts}pt</span>}
                   </button>
                 );
               })}
@@ -197,141 +245,292 @@ export const PrefectureDashboard: React.FC<PrefectureDashboardProps> = ({
           </div>
         </div>
 
-        {/* Selected Prefecture Inspector or Regional Breakdown */}
+        {/* Selected Prefecture Municipality Breakdown or Regional Prefecture Score List */}
         <div className="pref-inspector-panel">
-          {activePref ? (
+          {activePref && activeSummary ? (
             <div className="pref-detail-card">
               <div className="pref-detail-top">
                 <div>
                   <div className="pref-title-pills">
                     <span className="region-pill">{activePref.region}</span>
                     <span className="pref-points-pill">
-                      計 {activePrefTotalPoints} pt（都道府県 {activePrefStatusPoints}pt ＋ 観光地 +{activePrefSpots.length}pt）
+                      県スコア {activeSummary.totalPoints} pt
+                    </span>
+                    <span className="muni-count-pill">
+                      <Building2 size={12} /> {activeSummary.conqueredMuniCount} /{' '}
+                      {activePref.totalMunicipalities} 市区町村
                     </span>
                   </div>
-                  <h3>{activePref.name}</h3>
+                  <h3>{activePref.name}（市区町村別スコア内訳）</h3>
                 </div>
-                <button
-                  type="button"
-                  className="btn-outline-sm"
-                  onClick={() => onJumpToPrefectureOnMap(activePref)}
-                >
-                  <MapPin size={14} /> 地図で見る
-                </button>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn-outline-sm"
+                    onClick={() => onJumpToPrefectureOnMap(activePref)}
+                  >
+                    <MapPin size={14} /> 地図
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn-sm"
+                    title="地方一覧に戻る"
+                    onClick={() => setActivePrefCode(null)}
+                  >
+                    <X size={17} />
+                  </button>
+                </div>
               </div>
 
-              <div className="status-selector-group">
-                <label className="field-label">訪問ステータス（スポット未登録でも手動記録OK）</label>
-                <div className="status-buttons">
-                  {(['stayed', 'visited', 'passed', 'none'] as PrefectureStatus[]).map((st) => {
-                    const meta = PREFECTURE_STATUS_META[st];
-                    const isCurrent = effectiveStatuses[activePref.code] === st;
-                    return (
-                      <button
-                        key={st}
-                        type="button"
-                        disabled={saving}
-                        onClick={() => handleStatusChange(st)}
-                        className={`status-choice-btn ${isCurrent ? 'active' : ''}`}
-                        style={
-                          isCurrent
-                            ? {
-                                backgroundColor: meta.bg,
-                                borderColor: meta.border,
-                                color: meta.text,
-                              }
-                            : undefined
-                        }
-                      >
-                        <span>{meta.label}</span>
-                        <small>{meta.points}pt</small>
-                      </button>
-                    );
-                  })}
+              {/* Add Municipality inside Active Prefecture */}
+              <div className="muni-add-box">
+                <label className="field-label">
+                  {activePref.name}の市区町村を追加してステータス記録（スポット未登録でもOK）
+                </label>
+                <div className="muni-add-row">
+                  <input
+                    type="text"
+                    value={newMuniInput}
+                    onChange={(e) => setNewMuniInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddMunicipality();
+                      }
+                    }}
+                    placeholder={
+                      activePref.code === 13
+                        ? '例: 渋谷区 / 新宿区 / 八王子市'
+                        : `例: ${activePref.shortName}内の市・町・村名`
+                    }
+                  />
+                  <select
+                    value={newMuniStatus}
+                    onChange={(e) => setNewMuniStatus(e.target.value as PrefectureStatus)}
+                  >
+                    <option value="stayed">宿泊 (4pt)</option>
+                    <option value="visited">訪問 (3pt)</option>
+                    <option value="passed">通過 (1pt)</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="btn-outline-sm"
+                    disabled={searchingMuni || !newMuniInput.trim()}
+                    onClick={handleSearchMuniSuggestions}
+                    title="自治体名候補を検索"
+                  >
+                    {searchingMuni ? <Loader2 size={14} className="spin" /> : <Search size={14} />}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary-sm"
+                    disabled={saving || !newMuniInput.trim()}
+                    onClick={() => handleAddMunicipality()}
+                  >
+                    <Plus size={14} /> 追加
+                  </button>
                 </div>
-                {activePrefSpots.length > 0 && (
-                  <p className="auto-sync-note">
-                    <CheckCircle2 size={13} /> 観光地が {activePrefSpots.length} 件登録されているため +{activePrefSpots.length}pt 加算＆自動制覇カウント中です。
-                  </p>
+
+                {muniSuggestions.length > 0 && (
+                  <div className="muni-suggest-chips">
+                    <small>候補をタップして追加:</small>
+                    {muniSuggestions.map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        className="choice-chip"
+                        onClick={() => handleAddMunicipality(m)}
+                      >
+                        + {m}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Recorded Municipalities List */}
+              <div className="muni-cards-section">
+                <label className="field-label">
+                  記録済み市区町村 ({activeSummary.municipalities.length} 自治体 ・ 計{' '}
+                  {activeSummary.muniStatusPoints + activeSummary.spotBonusPoints} pt)
+                </label>
+
+                {activeSummary.municipalities.length === 0 ? (
+                  <div className="empty-mini">
+                    まだ {activePref.name} の市区町村記録がありません。地図で観光地をピン留めすると自動的に市区町村が判定されてスコアが積み上がります（上の欄から市区町村を直接追加することもできます）。
+                  </div>
+                ) : (
+                  <div className="muni-cards-list">
+                    {activeSummary.municipalities.map((m) => {
+                      const stMeta = PREFECTURE_STATUS_META[m.status];
+                      return (
+                        <div key={m.id} className="muni-item-card">
+                          <div className="muni-item-header">
+                            <div className="muni-item-title">
+                              <strong>{m.name}</strong>
+                              <span
+                                className="muni-status-tag"
+                                style={{
+                                  backgroundColor: stMeta.bg,
+                                  borderColor: stMeta.border,
+                                  color: stMeta.text,
+                                }}
+                              >
+                                {stMeta.label} {m.statusPoints}pt
+                              </span>
+                              {m.spotPoints > 0 && (
+                                <span className="spot-plus-one">観光地 +{m.spotPoints}pt</span>
+                              )}
+                            </div>
+                            <span className="muni-total-badge">{m.totalPoints} pt</span>
+                          </div>
+
+                          {/* Inline Municipality Status Switcher */}
+                          <div className="muni-inline-statuses">
+                            {(['stayed', 'visited', 'passed', 'none'] as PrefectureStatus[]).map(
+                              (st) => {
+                                const meta = PREFECTURE_STATUS_META[st];
+                                const isCurrent = m.status === st;
+                                // If spots exist in this municipality, minimum effective status is visited
+                                const disabledByAuto =
+                                  m.spots.length > 0 && (st === 'none' || st === 'passed');
+                                return (
+                                  <button
+                                    key={st}
+                                    type="button"
+                                    disabled={saving || disabledByAuto}
+                                    onClick={() => handleChangeMuniStatus(m.name, st)}
+                                    className={`muni-st-btn ${isCurrent ? 'active' : ''}`}
+                                    style={
+                                      isCurrent
+                                        ? {
+                                            backgroundColor: meta.bg,
+                                            borderColor: meta.border,
+                                            color: meta.text,
+                                          }
+                                        : undefined
+                                    }
+                                    title={
+                                      disabledByAuto
+                                        ? '観光地が登録されているため訪問以上になります'
+                                        : `${meta.label} (${meta.points}pt)`
+                                    }
+                                  >
+                                    {st === 'none' ? '未訪問' : `${meta.label.slice(0, 2)} ${meta.points}pt`}
+                                  </button>
+                                );
+                              }
+                            )}
+                          </div>
+
+                          {/* Spots inside this Municipality */}
+                          {m.spots.length > 0 && (
+                            <ul className="muni-spot-sublist">
+                              {m.spots.map((sp) => (
+                                <li key={sp.id}>
+                                  <button
+                                    type="button"
+                                    className="pref-spot-row"
+                                    onClick={() => onSelectSpotFromDashboard(sp)}
+                                  >
+                                    <span className="pref-spot-name">📍 {sp.name}</span>
+                                    <span className="pref-spot-right">
+                                      <span className="spot-plus-one">+1pt</span>
+                                      {sp.visitedDate && (
+                                        <span className="pref-spot-date">{sp.visitedDate}</span>
+                                      )}
+                                    </span>
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {activeSummary.unassignedSpots.length > 0 && (
+                  <div className="muni-unassigned-box">
+                    <label className="field-label">
+                      市区町村未設定のスポット (+{activeSummary.unassignedSpots.length}pt)
+                    </label>
+                    <ul>
+                      {activeSummary.unassignedSpots.map((sp) => (
+                        <li key={sp.id}>
+                          <button
+                            type="button"
+                            className="pref-spot-row"
+                            onClick={() => onSelectSpotFromDashboard(sp)}
+                          >
+                            <span className="pref-spot-name">{sp.name}</span>
+                            <span className="spot-plus-one">+1pt</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 )}
               </div>
 
               <div className="pref-memo-box">
-                <label className="field-label">{activePref.name}の思い出ひとことメモ</label>
+                <label className="field-label">{activePref.name}全体の思い出ひとことメモ</label>
                 <textarea
                   rows={2}
                   value={memoDraft}
                   onChange={(e) => setMemoDraft(e.target.value)}
-                  placeholder="例: 家族旅行で温泉に1泊、海鮮丼が最高だった！"
+                  placeholder="例: 家族旅行で温泉めぐり、海鮮丼が最高だった！"
                 />
                 <button
                   type="button"
                   className="btn-primary-sm"
                   disabled={saving}
-                  onClick={handleSaveMemo}
+                  onClick={handleSavePrefMemo}
                 >
                   メモを保存
                 </button>
               </div>
-
-              <div className="pref-spots-list">
-                <label className="field-label">
-                  登録済み観光地 ({activePrefSpots.length}件 ・ +{activePrefSpots.length}pt)
-                </label>
-                {activePrefSpots.length === 0 ? (
-                  <div className="empty-mini">
-                    まだピン留めされた観光地がありません。「地図で見る」から観光地を追加すると1件ごとに +1pt 加算されます。
-                  </div>
-                ) : (
-                  <ul>
-                    {activePrefSpots.map((sp) => (
-                      <li key={sp.id}>
-                        <button
-                          type="button"
-                          className="pref-spot-row"
-                          onClick={() => onSelectSpotFromDashboard(sp)}
-                        >
-                          <span className="pref-spot-name">{sp.name}</span>
-                          <span className="pref-spot-right">
-                            <span className="spot-plus-one">+1pt</span>
-                            {sp.visitedDate && (
-                              <span className="pref-spot-date">{sp.visitedDate}</span>
-                            )}
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
             </div>
           ) : (
             <div className="regional-summary-list">
-              <h3>地方別 制覇プログレス</h3>
+              <h3>地方・都道府県別スコア＆市区町村制覇</h3>
               <p className="inspector-hint">
-                左のタイルまたは下の都道府県をタップするとステータス変更や登録した観光地（各 +1pt）を確認できます。
+                都道府県をタップすると、県内の市区町村ごとのスコア（宿泊4pt / 訪問3pt / 通過1pt ＋ 観光地1件ごとに+1pt）の確認・追加ができます。
               </p>
               {REGIONS.map((region) => {
                 const regionPrefs = PREFECTURES.filter((p) => p.region === region);
-                const doneCount = regionPrefs.filter((p) => {
+                const donePrefCount = regionPrefs.filter((p) => {
                   const st = effectiveStatuses[p.code];
                   return st === 'stayed' || st === 'visited';
                 }).length;
-                const pct = Math.round((doneCount / regionPrefs.length) * 100);
+                const regionScore = regionPrefs.reduce(
+                  (sum, p) => sum + prefectureSummaries[p.code].totalPoints,
+                  0
+                );
+                const regionMuniDone = regionPrefs.reduce(
+                  (sum, p) => sum + prefectureSummaries[p.code].conqueredMuniCount,
+                  0
+                );
+                const regionMuniTotal = regionPrefs.reduce(
+                  (sum, p) => sum + p.totalMunicipalities,
+                  0
+                );
 
                 return (
                   <div key={region} className="region-group-card">
                     <div className="region-group-head">
                       <strong>{region}</strong>
                       <span>
-                        {doneCount} / {regionPrefs.length} ({pct}%)
+                        {donePrefCount}/{regionPrefs.length}県 ・ {regionMuniDone}/{regionMuniTotal}市区町村 ・{' '}
+                        <b style={{ color: '#15803d' }}>{regionScore}pt</b>
                       </span>
                     </div>
                     <div className="region-chips">
                       {regionPrefs.map((p) => {
                         const st = effectiveStatuses[p.code];
                         const meta = PREFECTURE_STATUS_META[st];
-                        const cnt = (spotsByPref[p.code] || []).length;
+                        const pSummary = prefectureSummaries[p.code];
                         return (
                           <button
                             key={p.code}
@@ -345,7 +544,7 @@ export const PrefectureDashboard: React.FC<PrefectureDashboardProps> = ({
                             }}
                           >
                             {p.shortName}
-                            {cnt > 0 ? ` +${cnt}` : ''}
+                            {pSummary.totalPoints > 0 ? ` ${pSummary.totalPoints}pt` : ''}
                           </button>
                         );
                       })}
