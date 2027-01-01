@@ -74,17 +74,113 @@ export const TravelMap: React.FC<TravelMapProps> = ({
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
-    const map = L.map(containerRef.current, {
+    const containerEl = containerRef.current;
+    const map = L.map(containerEl, {
       center: [36.2048, 138.2529], // Center of Japan
       zoom: 5,
       zoomControl: false,
       worldCopyJump: true,
-      // Smooth, gentle fractional zooming for trackpad pinch & two-finger scroll
       zoomSnap: 0,
-      zoomDelta: 0.5,
-      wheelPxPerZoomLevel: 260,
-      wheelDebounceTime: 40,
+      zoomDelta: 0.65,
+      // Disable Leaflet's buffered 2-stage animated scrollWheelZoom in favor of
+      // direct 60fps frame-synced trackpad/wheel zooming below
+      scrollWheelZoom: false,
     });
+
+    // Direct single-stage 60/120fps trackpad & mouse wheel zoom handler
+    const internalMap = map as unknown as {
+      _stop: () => void;
+      _limitZoom: (z: number) => number;
+      _moveStart: (zoomChanged: boolean, noMoveStart?: boolean) => void;
+      _move: (center: L.LatLng, zoom: number, data?: { pinch?: boolean; round?: boolean }) => void;
+      _moveEnd: (zoomChanged: boolean) => void;
+    };
+
+    let wheelZooming = false;
+    let targetZoom = map.getZoom();
+    let targetCenter = map.getCenter();
+    let anchorPoint: L.Point | null = null;
+    let anchorLatLng: L.LatLng | null = null;
+    let rafId: number | null = null;
+    let wheelEndTimer: number | null = null;
+
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (e.deltaY === 0) return;
+
+      const cursorPt = map.mouseEventToContainerPoint(e as unknown as MouseEvent);
+
+      if (!wheelZooming) {
+        internalMap._stop();
+        wheelZooming = true;
+        targetZoom = map.getZoom();
+        targetCenter = map.getCenter();
+        anchorPoint = cursorPt;
+        anchorLatLng = map.containerPointToLatLng(cursorPt);
+        internalMap._moveStart(true, false);
+      } else if (!anchorPoint || cursorPt.distanceTo(anchorPoint) > 6) {
+        // Re-anchor smoothly if user moved the pointer while scrolling
+        anchorPoint = cursorPt;
+        anchorLatLng = map.containerPointToLatLng(cursorPt);
+      }
+
+      // Responsive, proportional zoom step (pinch vs line-wheel vs pixel-trackpad)
+      let dz = 0;
+      if (e.ctrlKey) {
+        // MacBook two-finger pinch gesture
+        dz = -e.deltaY * 0.022;
+      } else if (e.deltaMode === 1) {
+        // Line-based external mouse wheel
+        dz = -e.deltaY * 0.28;
+      } else if (e.deltaMode === 2) {
+        dz = -e.deltaY * 0.8;
+      } else {
+        // Pixel-based MacBook trackpad two-finger scroll
+        dz = -e.deltaY * 0.0068;
+      }
+
+      const nextZoom = internalMap._limitZoom(targetZoom + dz);
+      if (nextZoom !== targetZoom && anchorPoint && anchorLatLng) {
+        const halfSize = map.getSize().divideBy(2);
+        const offset = anchorPoint.subtract(halfSize);
+        targetCenter = map.unproject(
+          map.project(anchorLatLng, nextZoom).subtract(offset),
+          nextZoom
+        );
+        targetZoom = nextZoom;
+
+        if (rafId === null) {
+          rafId = window.requestAnimationFrame(() => {
+            rafId = null;
+            if (wheelZooming) {
+              internalMap._move(targetCenter, targetZoom, { pinch: true, round: false });
+            }
+          });
+        }
+      }
+
+      if (wheelEndTimer !== null) {
+        window.clearTimeout(wheelEndTimer);
+      }
+      wheelEndTimer = window.setTimeout(() => {
+        wheelEndTimer = null;
+        if (!wheelZooming) return;
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        wheelZooming = false;
+        anchorPoint = null;
+        anchorLatLng = null;
+        // Finalize tile resolution at the exact current center & zoom (no 2nd-stage jump!)
+        internalMap._move(targetCenter, targetZoom);
+        internalMap._moveEnd(true);
+      }, 140);
+    };
+
+    containerEl.addEventListener('wheel', handleWheel, { passive: false });
 
     L.control.zoom({ position: 'bottomright' }).addTo(map);
 
@@ -112,6 +208,9 @@ export const TravelMap: React.FC<TravelMapProps> = ({
     }, 100);
 
     return () => {
+      containerEl.removeEventListener('wheel', handleWheel);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      if (wheelEndTimer !== null) window.clearTimeout(wheelEndTimer);
       map.remove();
       mapRef.current = null;
     };
