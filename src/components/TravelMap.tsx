@@ -79,6 +79,11 @@ export const TravelMap: React.FC<TravelMapProps> = ({
       zoom: 5,
       zoomControl: false,
       worldCopyJump: true,
+      // Smooth, gentle fractional zooming for trackpad pinch & two-finger scroll
+      zoomSnap: 0,
+      zoomDelta: 0.5,
+      wheelPxPerZoomLevel: 260,
+      wheelDebounceTime: 40,
     });
 
     L.control.zoom({ position: 'bottomright' }).addTo(map);

@@ -168,6 +168,11 @@ textarea {
   color: #b45309;
 }
 
+.tab-pill.points {
+  background: #dcfce7;
+  color: #15803d;
+}
+
 .header-right {
   display: flex;
   align-items: center;
@@ -634,6 +639,10 @@ textarea {
   height: 100%;
   z-index: 1;
   background: #e2e8f0;
+}
+
+.leaflet-container img.leaflet-tile {
+  outline: 1px solid transparent;
 }
 
 .leaflet-map-canvas.map-layer-dark {
@@ -1302,6 +1311,42 @@ textarea {
   color: var(--primary);
   background: var(--primary-soft);
   padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.pref-title-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.pref-points-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #15803d;
+  background: #dcfce7;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.spot-bonus-highlight {
+  color: #15803d;
+  font-weight: 700;
+}
+
+.pref-spot-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.spot-plus-one {
+  font-size: 0.7rem;
+  font-weight: 800;
+  color: #15803d;
+  background: #dcfce7;
+  padding: 1px 6px;
   border-radius: 999px;
 }
 

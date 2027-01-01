@@ -474,7 +474,7 @@ export const SpotModal: React.FC<SpotModalProps> = ({
                 キャンセル
               </button>
               <button type="submit" className="btn-primary" disabled={saving || uploadingPhoto}>
-                {saving ? '保存中...' : initialSpot ? '更新する' : '地図に記録する'}
+                {saving ? '保存中...' : initialSpot ? '更新する' : '地図に記録する (+1pt)'}
               </button>
             </div>
           </div>

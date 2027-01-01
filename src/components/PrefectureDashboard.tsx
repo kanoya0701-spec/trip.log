@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Award, CheckCircle2, MapPin, Sparkles, X } from 'lucide-react';
 import {
+  calculateTravelScore,
   PREFECTURES,
   PREFECTURE_STATUS_META,
   PrefectureMeta,
@@ -17,13 +18,6 @@ interface PrefectureDashboardProps {
   onClose?: () => void;
 }
 
-const STATUS_PRIORITY: Record<PrefectureStatus, number> = {
-  none: 0,
-  passed: 1,
-  visited: 2,
-  stayed: 3,
-};
-
 export const PrefectureDashboard: React.FC<PrefectureDashboardProps> = ({
   spots,
   prefectureRecords,
@@ -36,73 +30,22 @@ export const PrefectureDashboard: React.FC<PrefectureDashboardProps> = ({
   const [memoDraft, setMemoDraft] = useState('');
   const [saving, setSaving] = useState(false);
 
-  // Aggregate spots per prefecture
-  const spotsByPref = useMemo(() => {
-    const map: Record<number, Spot[]> = {};
-    for (const s of spots) {
-      if (s.prefectureCode && s.prefectureCode >= 1 && s.prefectureCode <= 47) {
-        if (!map[s.prefectureCode]) map[s.prefectureCode] = [];
-        map[s.prefectureCode].push(s);
-      }
-    }
-    return map;
-  }, [spots]);
+  const scoreData = useMemo(
+    () => calculateTravelScore(spots, prefectureRecords),
+    [spots, prefectureRecords]
+  );
 
-  // Effective status combines manual record + auto-detected spot presence
-  const effectiveStatuses = useMemo(() => {
-    const res: Record<number, PrefectureStatus> = {};
-    for (const p of PREFECTURES) {
-      const manual = prefectureRecords[p.code]?.status || 'none';
-      const prefSpots = spotsByPref[p.code] || [];
-      let autoStatus: PrefectureStatus = 'none';
-      if (prefSpots.length > 0) {
-        const hasOnsenStay = prefSpots.some((s) => s.category === 'onsen');
-        autoStatus = hasOnsenStay ? 'stayed' : 'visited';
-      }
-      res[p.code] =
-        STATUS_PRIORITY[manual] >= STATUS_PRIORITY[autoStatus] ? manual : autoStatus;
-    }
-    return res;
-  }, [prefectureRecords, spotsByPref]);
+  const { spotsByPref, effectiveStatuses } = scoreData;
 
-  // Stats calculation
-  const stats = useMemo(() => {
-    let stayed = 0;
-    let visited = 0;
-    let passed = 0;
-    let score = 0;
-
-    for (const p of PREFECTURES) {
-      const st = effectiveStatuses[p.code];
-      score += PREFECTURE_STATUS_META[st].points;
-      if (st === 'stayed') stayed++;
-      else if (st === 'visited') visited++;
-      else if (st === 'passed') passed++;
-    }
-
-    const conqueredCount = stayed + visited; // 訪問以上を制覇カウント
-    const touchedCount = stayed + visited + passed;
-    const percent = Math.round((conqueredCount / 47) * 100);
-
-    // Distinct overseas countries
+  const countriesCount = useMemo(() => {
     const countries = new Set<string>();
     for (const s of spots) {
       if (s.countryCode) countries.add(s.countryCode.toUpperCase());
       else if (s.prefectureCode && s.prefectureCode >= 1) countries.add('JP');
       else if (s.country) countries.add(s.country);
     }
-
-    return {
-      stayed,
-      visited,
-      passed,
-      conqueredCount,
-      touchedCount,
-      percent,
-      score,
-      countriesCount: countries.size,
-    };
-  }, [effectiveStatuses, spots]);
+    return countries.size;
+  }, [spots]);
 
   const activePref = activePrefCode
     ? PREFECTURES.find((p) => p.code === activePrefCode) || null
@@ -125,7 +68,8 @@ export const PrefectureDashboard: React.FC<PrefectureDashboardProps> = ({
 
   const handleSaveMemo = async () => {
     if (!activePref) return;
-    const currentManual = prefectureRecords[activePref.code]?.status || effectiveStatuses[activePref.code];
+    const currentManual =
+      prefectureRecords[activePref.code]?.status || effectiveStatuses[activePref.code];
     setSaving(true);
     try {
       await onUpdatePrefecture(activePref.code, currentManual, memoDraft);
@@ -134,13 +78,19 @@ export const PrefectureDashboard: React.FC<PrefectureDashboardProps> = ({
     }
   };
 
+  const activePrefSpots = activePref ? spotsByPref[activePref.code] || [] : [];
+  const activePrefStatusPoints = activePref
+    ? PREFECTURE_STATUS_META[effectiveStatuses[activePref.code]].points
+    : 0;
+  const activePrefTotalPoints = activePrefStatusPoints + activePrefSpots.length;
+
   return (
     <div className="pref-dashboard">
       <div className="pref-dashboard-header">
         <div>
           <div className="pref-badge-row">
             <Award size={18} className="text-amber" />
-            <span>47都道府県 制覇マップ＆経県値</span>
+            <span>47都道府県 制覇マップ＆トラベルスコア</span>
           </div>
           <h2>日本全国 旅の制覇状況</h2>
         </div>
@@ -156,35 +106,45 @@ export const PrefectureDashboard: React.FC<PrefectureDashboardProps> = ({
         <div className="pref-kpi-card highlight">
           <div className="kpi-label">都道府県 制覇数（訪問・宿泊）</div>
           <div className="kpi-value">
-            <span className="kpi-big">{stats.conqueredCount}</span>
-            <span className="kpi-sub"> / 47 ({stats.percent}%)</span>
+            <span className="kpi-big">{scoreData.conqueredCount}</span>
+            <span className="kpi-sub">
+              {' '}
+              / 47 ({scoreData.percent}%)
+            </span>
           </div>
           <div className="progress-track">
-            <div className="progress-fill" style={{ width: `${stats.percent}%` }} />
+            <div className="progress-fill" style={{ width: `${scoreData.percent}%` }} />
           </div>
         </div>
 
         <div className="pref-kpi-card">
-          <div className="kpi-label">経県値スコア（満点 188pt）</div>
+          <div className="kpi-label">総合スコア（経県値 ＋ 各観光地 +1pt）</div>
           <div className="kpi-value">
-            <span className="kpi-big">{stats.score}</span>
+            <span className="kpi-big">{scoreData.totalScore}</span>
             <span className="kpi-sub"> pt</span>
           </div>
           <div className="kpi-breakdown">
-            <span className="dot stayed" /> 宿泊 {stats.stayed}
-            <span className="dot visited" /> 訪問 {stats.visited}
-            <span className="dot passed" /> 通過 {stats.passed}
+            <span>都道府県 {scoreData.prefBaseScore}pt</span>
+            <span>＋</span>
+            <span className="spot-bonus-highlight">
+              観光地 +{scoreData.spotBonusScore}pt（{spots.length}件）
+            </span>
           </div>
         </div>
 
         <div className="pref-kpi-card">
-          <div className="kpi-label">記録スポット / 訪問国・地域</div>
+          <div className="kpi-label">記録した観光地 / 訪問国・地域</div>
           <div className="kpi-value">
             <span className="kpi-big">{spots.length}</span>
-            <span className="kpi-sub"> スポット（{stats.countriesCount} ヶ国）</span>
+            <span className="kpi-sub"> スポット（{countriesCount} ヶ国）</span>
+          </div>
+          <div className="kpi-breakdown" style={{ marginBottom: 4 }}>
+            <span className="dot stayed" /> 宿泊 {scoreData.stayed}
+            <span className="dot visited" /> 訪問 {scoreData.visited}
+            <span className="dot passed" /> 通過 {scoreData.passed}
           </div>
           <div className="kpi-hint">
-            <Sparkles size={13} /> 地図にピンを追加すると自動で都道府県に反映されます
+            <Sparkles size={13} /> 観光地を1件入力するごとに +1pt 加算されます
           </div>
         </div>
       </div>
@@ -210,6 +170,7 @@ export const PrefectureDashboard: React.FC<PrefectureDashboardProps> = ({
                 const st = effectiveStatuses[p.code];
                 const meta = PREFECTURE_STATUS_META[st];
                 const spotCount = (spotsByPref[p.code] || []).length;
+                const tileTotalPt = meta.points + spotCount;
                 const isSelected = activePrefCode === p.code;
                 return (
                   <button
@@ -225,10 +186,10 @@ export const PrefectureDashboard: React.FC<PrefectureDashboardProps> = ({
                       backgroundColor: meta.mapFill,
                       color: st === 'none' || st === 'passed' ? '#1e293b' : '#ffffff',
                     }}
-                    title={`${p.name}: ${meta.label}（登録スポット ${spotCount}件）`}
+                    title={`${p.name}: ${meta.label} (${meta.points}pt) + 観光地${spotCount}件 (+${spotCount}pt) = 計${tileTotalPt}pt`}
                   >
                     <span className="tile-name">{p.shortName}</span>
-                    {spotCount > 0 && <span className="tile-count">{spotCount}</span>}
+                    {spotCount > 0 && <span className="tile-count">+{spotCount}pt</span>}
                   </button>
                 );
               })}
@@ -242,7 +203,12 @@ export const PrefectureDashboard: React.FC<PrefectureDashboardProps> = ({
             <div className="pref-detail-card">
               <div className="pref-detail-top">
                 <div>
-                  <span className="region-pill">{activePref.region}</span>
+                  <div className="pref-title-pills">
+                    <span className="region-pill">{activePref.region}</span>
+                    <span className="pref-points-pill">
+                      計 {activePrefTotalPoints} pt（都道府県 {activePrefStatusPoints}pt ＋ 観光地 +{activePrefSpots.length}pt）
+                    </span>
+                  </div>
                   <h3>{activePref.name}</h3>
                 </div>
                 <button
@@ -283,10 +249,9 @@ export const PrefectureDashboard: React.FC<PrefectureDashboardProps> = ({
                     );
                   })}
                 </div>
-                {(spotsByPref[activePref.code] || []).length > 0 && (
+                {activePrefSpots.length > 0 && (
                   <p className="auto-sync-note">
-                    <CheckCircle2 size={13} /> この都道府県にはスポットが{' '}
-                    {(spotsByPref[activePref.code] || []).length} 件登録されているため自動的に制覇カウントされています。
+                    <CheckCircle2 size={13} /> 観光地が {activePrefSpots.length} 件登録されているため +{activePrefSpots.length}pt 加算＆自動制覇カウント中です。
                   </p>
                 )}
               </div>
@@ -311,15 +276,15 @@ export const PrefectureDashboard: React.FC<PrefectureDashboardProps> = ({
 
               <div className="pref-spots-list">
                 <label className="field-label">
-                  登録済みスポット ({(spotsByPref[activePref.code] || []).length}件)
+                  登録済み観光地 ({activePrefSpots.length}件 ・ +{activePrefSpots.length}pt)
                 </label>
-                {(spotsByPref[activePref.code] || []).length === 0 ? (
+                {activePrefSpots.length === 0 ? (
                   <div className="empty-mini">
-                    まだピン留めされたスポットがありません。「地図で見る」からスポットを追加できます。
+                    まだピン留めされた観光地がありません。「地図で見る」から観光地を追加すると1件ごとに +1pt 加算されます。
                   </div>
                 ) : (
                   <ul>
-                    {(spotsByPref[activePref.code] || []).map((sp) => (
+                    {activePrefSpots.map((sp) => (
                       <li key={sp.id}>
                         <button
                           type="button"
@@ -327,7 +292,12 @@ export const PrefectureDashboard: React.FC<PrefectureDashboardProps> = ({
                           onClick={() => onSelectSpotFromDashboard(sp)}
                         >
                           <span className="pref-spot-name">{sp.name}</span>
-                          {sp.visitedDate && <span className="pref-spot-date">{sp.visitedDate}</span>}
+                          <span className="pref-spot-right">
+                            <span className="spot-plus-one">+1pt</span>
+                            {sp.visitedDate && (
+                              <span className="pref-spot-date">{sp.visitedDate}</span>
+                            )}
+                          </span>
                         </button>
                       </li>
                     ))}
@@ -338,7 +308,9 @@ export const PrefectureDashboard: React.FC<PrefectureDashboardProps> = ({
           ) : (
             <div className="regional-summary-list">
               <h3>地方別 制覇プログレス</h3>
-              <p className="inspector-hint">左のタイルまたは下の都道府県をタップするとステータス変更や登録スポットを確認できます。</p>
+              <p className="inspector-hint">
+                左のタイルまたは下の都道府県をタップするとステータス変更や登録した観光地（各 +1pt）を確認できます。
+              </p>
               {REGIONS.map((region) => {
                 const regionPrefs = PREFECTURES.filter((p) => p.region === region);
                 const doneCount = regionPrefs.filter((p) => {
@@ -359,6 +331,7 @@ export const PrefectureDashboard: React.FC<PrefectureDashboardProps> = ({
                       {regionPrefs.map((p) => {
                         const st = effectiveStatuses[p.code];
                         const meta = PREFECTURE_STATUS_META[st];
+                        const cnt = (spotsByPref[p.code] || []).length;
                         return (
                           <button
                             key={p.code}
@@ -372,6 +345,7 @@ export const PrefectureDashboard: React.FC<PrefectureDashboardProps> = ({
                             }}
                           >
                             {p.shortName}
+                            {cnt > 0 ? ` +${cnt}` : ''}
                           </button>
                         );
                       })}

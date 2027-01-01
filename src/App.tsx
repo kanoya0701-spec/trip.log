@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { auth, db, googleProvider, isFileProtocol, isFirebaseConfigured } from './firebase';
 import {
+  calculateTravelScore,
   PREFECTURES,
   PREFECTURE_BY_CODE,
   PrefectureMeta,
@@ -183,21 +184,12 @@ export const App: React.FC = () => {
     return nonSampleSpots.length > 0 || nonSampleTrips.length > 0 || Object.keys(g.prefectures).length > 0;
   }, [user, spots.length, trips.length]);
 
-  // Quick summary metrics
-  const conqueredPrefCount = useMemo(() => {
-    const visitedSet = new Set<number>();
-    for (const s of spots) {
-      if (s.prefectureCode && s.prefectureCode >= 1 && s.prefectureCode <= 47) {
-        visitedSet.add(s.prefectureCode);
-      }
-    }
-    for (const rec of Object.values(prefectureRecords)) {
-      if (rec.status === 'visited' || rec.status === 'stayed') {
-        visitedSet.add(rec.code);
-      }
-    }
-    return visitedSet.size;
-  }, [spots, prefectureRecords]);
+  // Quick summary metrics (conquered prefectures & total travel points including +1pt per spot)
+  const travelScore = useMemo(
+    () => calculateTravelScore(spots, prefectureRecords),
+    [spots, prefectureRecords]
+  );
+  const conqueredPrefCount = travelScore.conqueredCount;
 
   const selectedSpot = useMemo(
     () => spots.find((s) => s.id === selectedSpotId) || null,
@@ -599,6 +591,7 @@ export const App: React.FC = () => {
             <Award size={16} />
             <span>都道府県制覇</span>
             <small className="tab-pill accent">{conqueredPrefCount}/47</small>
+            <small className="tab-pill points">{travelScore.totalScore}pt</small>
           </button>
         </nav>
 

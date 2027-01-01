@@ -1,4 +1,4 @@
-import { SpotCategory, TransportType, PrefectureStatus } from '../types';
+import { PrefectureRecord, PrefectureStatus, Spot, SpotCategory, TransportType } from '../types';
 
 export interface PrefectureMeta {
   code: number;
@@ -195,3 +195,70 @@ export const PREFECTURE_STATUS_META: Record<
     mapFill: '#e2e8f0',
   },
 };
+
+const STATUS_PRIORITY: Record<PrefectureStatus, number> = {
+  none: 0,
+  passed: 1,
+  visited: 2,
+  stayed: 3,
+};
+
+/**
+ * Computes effective 47-prefecture statuses, prefecture base points (経県値),
+ * +1pt bonus per registered sightseeing spot, and total travel score.
+ */
+export function calculateTravelScore(
+  spots: Spot[],
+  prefectureRecords: Record<number, PrefectureRecord>
+) {
+  const spotsByPref: Record<number, Spot[]> = {};
+  for (const s of spots) {
+    if (s.prefectureCode && s.prefectureCode >= 1 && s.prefectureCode <= 47) {
+      if (!spotsByPref[s.prefectureCode]) spotsByPref[s.prefectureCode] = [];
+      spotsByPref[s.prefectureCode].push(s);
+    }
+  }
+
+  const effectiveStatuses: Record<number, PrefectureStatus> = {};
+  let stayed = 0;
+  let visited = 0;
+  let passed = 0;
+  let prefBaseScore = 0;
+
+  for (const p of PREFECTURES) {
+    const manual = prefectureRecords[p.code]?.status || 'none';
+    const prefSpots = spotsByPref[p.code] || [];
+    let autoStatus: PrefectureStatus = 'none';
+    if (prefSpots.length > 0) {
+      const hasOnsenStay = prefSpots.some((s) => s.category === 'onsen');
+      autoStatus = hasOnsenStay ? 'stayed' : 'visited';
+    }
+    const st = STATUS_PRIORITY[manual] >= STATUS_PRIORITY[autoStatus] ? manual : autoStatus;
+    effectiveStatuses[p.code] = st;
+    prefBaseScore += PREFECTURE_STATUS_META[st].points;
+    if (st === 'stayed') stayed++;
+    else if (st === 'visited') visited++;
+    else if (st === 'passed') passed++;
+  }
+
+  // +1pt for every sightseeing / travel spot entered
+  const spotBonusScore = spots.length;
+  const totalScore = prefBaseScore + spotBonusScore;
+  const conqueredCount = stayed + visited;
+  const touchedCount = stayed + visited + passed;
+  const percent = Math.round((conqueredCount / 47) * 100);
+
+  return {
+    spotsByPref,
+    effectiveStatuses,
+    stayed,
+    visited,
+    passed,
+    conqueredCount,
+    touchedCount,
+    percent,
+    prefBaseScore,
+    spotBonusScore,
+    totalScore,
+  };
+}
