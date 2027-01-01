@@ -5,6 +5,8 @@ import {
   ArrowDown,
   ArrowUp,
   Award,
+  ChevronLeft,
+  ChevronRight,
   Cloud,
   CloudOff,
   Compass,
@@ -17,7 +19,8 @@ import {
   LogIn,
   LogOut,
   MapPin,
-  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Route,
   Search,
@@ -96,6 +99,7 @@ export const App: React.FC = () => {
   // UI navigation state
   const [activeView, setActiveView] = useState<MainViewTab>('map');
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('trips');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [sidebarOpenMobile, setSidebarOpenMobile] = useState(false);
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
   const [selectedSpotId, setSelectedSpotId] = useState<string | null>(null);
@@ -612,19 +616,30 @@ export const App: React.FC = () => {
     setSidebarOpenMobile(false);
   }, []);
 
+  const handleToggleSidebar = useCallback(() => {
+    if (typeof window !== 'undefined' && window.innerWidth <= 900) {
+      setSidebarOpenMobile((v) => !v);
+    } else {
+      setSidebarCollapsed((v) => !v);
+    }
+  }, []);
+
   return (
     <div className="app-shell">
       {/* Top Navigation Header */}
       <header className="top-header">
         <div className="brand-left">
-          <button
-            type="button"
-            className="mobile-menu-btn"
-            onClick={() => setSidebarOpenMobile((v) => !v)}
-            aria-label="メニュー"
-          >
-            <Menu size={20} />
-          </button>
+          {activeView === 'map' && (
+            <button
+              type="button"
+              className="sidebar-header-toggle-btn"
+              onClick={handleToggleSidebar}
+              title={sidebarCollapsed ? '左パネルを表示' : '左パネルを非表示（地図を広く表示）'}
+              aria-label={sidebarCollapsed ? '左パネルを表示' : '左パネルを非表示'}
+            >
+              {sidebarCollapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}
+            </button>
+          )}
           <div className="brand-logo" onClick={() => setActiveView('map')}>
             <div className="logo-icon">
               <Compass size={20} />
@@ -844,7 +859,11 @@ export const App: React.FC = () => {
       ) : (
         <div className="map-workspace">
           {/* Left Sidebar: Trips & Spots */}
-          <aside className={`left-sidebar ${sidebarOpenMobile ? 'open-mobile' : ''}`}>
+          <aside
+            className={`left-sidebar ${sidebarCollapsed ? 'collapsed-desktop' : ''} ${
+              sidebarOpenMobile ? 'open-mobile' : ''
+            }`}
+          >
             <div className="sidebar-top-actions">
               <button
                 type="button"
@@ -1097,6 +1116,17 @@ export const App: React.FC = () => {
 
           {/* Interactive Map Stage */}
           <section className="map-stage">
+            {/* Google Maps-style Edge Handle to collapse / expand left sidebar */}
+            <button
+              type="button"
+              className="map-edge-sidebar-handle"
+              onClick={handleToggleSidebar}
+              title={sidebarCollapsed ? '左パネルを表示' : '左パネルを隠して地図を全画面表示'}
+              aria-label={sidebarCollapsed ? '左パネルを表示' : '左パネルを非表示'}
+            >
+              {sidebarCollapsed ? <ChevronRight size={17} /> : <ChevronLeft size={17} />}
+            </button>
+
             {/* Floating Search & Map Action Controls */}
             <div className="map-floating-topbar">
               <div className="map-search-container">
@@ -1150,6 +1180,21 @@ export const App: React.FC = () => {
               </div>
 
               <div className="map-quick-tools">
+                {sidebarCollapsed && (
+                  <button
+                    type="button"
+                    className="map-tool-btn primary-float"
+                    onClick={() => {
+                      setEditingSpot(null);
+                      setSpotDraftSeed(null);
+                      setSpotModalOpen(true);
+                    }}
+                  >
+                    <Plus size={16} />
+                    <span>スポット追加</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   className={`map-tool-btn ${addPinMode ? 'active-pin-mode' : ''}`}
@@ -1251,6 +1296,7 @@ export const App: React.FC = () => {
                 onSelectTrip={(tId) => {
                   setSelectedTripId(tId);
                   setSidebarTab('trips');
+                  setSidebarCollapsed(false);
                 }}
                 onClose={() => setSelectedSpotId(null)}
               />

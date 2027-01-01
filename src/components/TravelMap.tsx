@@ -202,12 +202,21 @@ export const TravelMap: React.FC<TravelMapProps> = ({
 
     mapRef.current = map;
 
-    // Ensure Leaflet recalculates dimensions once mounted
+    // Ensure Leaflet recalculates dimensions whenever container resizes (e.g. sidebar collapse/expand)
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            map.invalidateSize({ pan: false });
+          })
+        : null;
+    resizeObserver?.observe(containerEl);
+
     setTimeout(() => {
-      map.invalidateSize();
+      map.invalidateSize({ pan: false });
     }, 100);
 
     return () => {
+      resizeObserver?.disconnect();
       containerEl.removeEventListener('wheel', handleWheel);
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       if (wheelEndTimer !== null) window.clearTimeout(wheelEndTimer);
