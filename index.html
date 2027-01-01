@@ -9,23 +9,6 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <script id="root-dev-fallback">
-      // Finder等でルートの index.html を直接開いた場合、または Live Server 等の静的サーバーで開いた場合はビルド済みの dist/index.html へ自動遷移
-      (function () {
-        if (window.location.protocol === 'file:') {
-          window.location.replace('./dist/index.html');
-          return;
-        }
-        window.addEventListener('DOMContentLoaded', function () {
-          setTimeout(function () {
-            var isViteDev = !!document.querySelector('script[src*="@vite/client"]');
-            if (!window.__TABILOG_BOOTED__ && !isViteDev) {
-              window.location.replace('./dist/index.html');
-            }
-          }, 900);
-        });
-      })();
-    </script>
   </head>
   <body>
     <div id="root">
@@ -34,5 +17,16 @@
       </div>
     </div>
     <script type="module" src="/src/main.tsx"></script>
+    <script id="static-host-loader">
+      // GitHub Pages (main / root)・Finder直開き (file://)・Live Server など Vite 開発サーバー以外ではビルド済みバンドルを直接ロード
+      (function () {
+        if (!document.querySelector('script[src*="@vite/client"]')) {
+          var s = document.createElement('script');
+          s.src = './dist/assets/app.js';
+          s.defer = true;
+          document.head.appendChild(s);
+        }
+      })();
+    </script>
   </body>
 </html>

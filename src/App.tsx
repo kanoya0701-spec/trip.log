@@ -240,7 +240,13 @@ export const App: React.FC = () => {
       await signInWithPopup(auth, googleProvider);
       setAccountMenuOpen(false);
     } catch (err: any) {
-      setSyncError(err?.message || 'Googleログインに失敗しました');
+      if (err?.code === 'auth/unauthorized-domain') {
+        setSyncError(
+          `このドメイン (${window.location.hostname}) でGoogleログインを使うには、Firebaseコンソール「Authentication > 設定 > 承認済みドメイン」に ${window.location.hostname} を追加するか、https://tabilog-shunto-2026.web.app を開いてください。`
+        );
+      } else {
+        setSyncError(err?.message || 'Googleログインに失敗しました');
+      }
     }
   };
 

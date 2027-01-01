@@ -2,10 +2,17 @@
 
 世界・日本の旅行スポットをインタラクティブな地図上にピン留めし、旅行単位（トリップ）でルート線をつないだり、日本の47都道府県制覇率・経県値を自動集計してスマホ・PC間でクラウド同期できるWebアプリケーションです。
 
+## 公開サイトURL
+
+- **Firebase Hosting 版（Googleログイン同期すぐ利用可）**: https://tabilog-shunto-2026.web.app
+- **GitHub Pages 版**: https://kanoya0701-spec.github.io/trip.log/
+  - ※ GitHub リポジトリの **Settings → Pages** で **Build and deployment > Source** を **`Deploy from a branch`（Branch: `main` / `/(root)`）** または **`GitHub Actions`** に設定すると上記 URL で公開されます。
+  - ※ GitHub Pages のドメインで Google ログイン同期を使う場合は、[Firebase Console (Authentication > 設定 > 承認済みドメイン)](https://console.firebase.google.com/project/tabilog-shunto-2026/authentication/settings) に `kanoya0701-spec.github.io` を追加してください。
+
 ## 主な機能
 
 1. **世界・日本対応インタラクティブマップ（4種類の地図切替）**
-   - 標準トラベル地図 / 日本語詳細マップ / 航空・衛星写真 / ナイト・ダーク地図をワンクリック切替
+   - 標準ワールド・日本地図 / 国土地理院（日本淡色） / 航空・衛星写真 / ナイト・ダーク地図をワンクリック切替
    - **場所検索**：日本国内・海外の都市・観光名所・駅・施設を日本語で検索してそのまま記録
    - **地図クリック追加**：地図上の好きな場所をクリックすると逆ジオコーディングで国名・都道府県・地名を自動判定
    - **現在地（GPS）追加**：旅先でスマホからワンタップ記録
@@ -29,9 +36,10 @@ npm install
 npm run dev
 ```
 
-## 本番ビルド＆Firebase Hostingへのデプロイ
+## 本番ビルド＆デプロイ
 
 ```bash
 npm run build
+git add -A && git commit -m "Update build" && git push
 npx -y firebase-tools@latest deploy --project tabilog-shunto-2026
 ```
